@@ -1,0 +1,12 @@
+**/__pycache__
+**/*.pyc
+**/*.egg-info
+**/.venv
+**/venv
+.git
+.idea
+.env
+.env.*
+frontend
+tests
+**/node_modules
