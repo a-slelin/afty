@@ -21,6 +21,22 @@ services:
       retries: 20
     restart: unless-stopped
 
+  auth:
+    build:
+      context: .
+      dockerfile: services/Dockerfile
+      args:
+        SERVICE: auth
+    image: affinity/auth
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://auth_svc:${AUTH_DB_PASSWORD}@postgres:5432/${POSTGRES_DB}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
 
 volumes:
   pg_data:
