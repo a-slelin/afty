@@ -42,6 +42,14 @@ class TokenPair(BaseModel):
     refresh_token: str
 
 
+class RefreshRequest(BaseModel):
+    refresh_token: str
+
+
+class AccessToken(BaseModel):
+    access_token: str
+
+
 class MeResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

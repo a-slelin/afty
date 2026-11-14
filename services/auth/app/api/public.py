@@ -1,7 +1,9 @@
-from fastapi import APIRouter, Request, status
+from fastapi import APIRouter, Request, Response, status
 
 from app.deps import AuthServiceDep, CurrentUserDep
-from app.schemas.auth import LoginRequest, MeResponse, RegisterRequest, RegisterResponse, TokenPair
+from app.schemas.auth import (
+    AccessToken, LoginRequest, MeResponse, RefreshRequest, RegisterRequest, RegisterResponse, TokenPair,
+)
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -16,6 +18,17 @@ async def register(data: RegisterRequest, service: AuthServiceDep) -> RegisterRe
 async def login(data: LoginRequest, request: Request, service: AuthServiceDep) -> TokenPair:
     client_ip = request.client.host if request.client else "unknown"
     return await service.login(data, client_ip)
+
+
+@router.post("/refresh", response_model=AccessToken)
+async def refresh(data: RefreshRequest, service: AuthServiceDep) -> AccessToken:
+    return AccessToken(access_token=await service.refresh(data.refresh_token))
+
+
+@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+async def logout(data: RefreshRequest, service: AuthServiceDep) -> Response:
+    await service.logout(data.refresh_token)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get("/me", response_model=MeResponse)

@@ -72,6 +72,31 @@ class AuthService:
         await self.session.commit()
         return pair
 
+    async def refresh(self, refresh_token: str) -> str:
+        payload = self.codec.decode(refresh_token, REFRESH)
+        jti = payload["jti"]
+        stored = await self.tokens.get(uuid.UUID(jti))
+        if stored is None or stored.revoked or stored.token_hash != _hash_token(refresh_token):
+            raise Unauthorized("Refresh-токен отозван")
+        ttl = int((stored.expires_at - datetime.now(UTC)).total_seconds())
+        if ttl <= 0:
+            raise Unauthorized("Срок действия refresh-токена истёк")
+        if not await self.redis.exists(refresh_key(jti)):
+            await self.redis.set(refresh_key(jti), str(stored.user_id), ex=ttl)
+        user = await self.users.get(stored.user_id)
+        if user is None or not user.is_active:
+            raise Unauthorized("Пользователь недоступен")
+        return self._issue_access(user)
+
+    async def logout(self, refresh_token: str) -> None:
+        payload = self.codec.decode(refresh_token, REFRESH)
+        jti = payload["jti"]
+        stored = await self.tokens.get(uuid.UUID(jti))
+        if stored is not None and stored.token_hash == _hash_token(refresh_token):
+            stored.revoked = True
+            await self.session.commit()
+        await self.redis.delete(refresh_key(jti))
+
     async def get_user(self, user_id: str) -> User:
         user = await self.users.get(uuid.UUID(user_id))
         if user is None:
