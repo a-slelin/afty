@@ -8,4 +8,6 @@ async def hash_password(password: str) -> str:
 
 
 async def verify_password(password: str, password_hash: str) -> bool:
+    if len(password.encode()) > 72:
+        return False
     return await run_in_threadpool(bcrypt.checkpw, password.encode(), password_hash.encode())
