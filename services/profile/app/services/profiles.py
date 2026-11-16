@@ -1,13 +1,15 @@
 import uuid
 
-from affinity_common.errors import NotFound
+from affinity_common.errors import BadRequest, Conflict, NotFound
 from affinity_common.validation import age_on
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Preference, Profile
+from app.config import Settings
+from app.models import Photo, Preference, Profile
 from app.repositories.profiles import ProfileRepository
 from app.schemas.profile import PhotoOut, Preferences, ProfileOut, ProfileUpdate
+from app.services.storage import PhotoStorage
 
 
 def card_key(user_id: uuid.UUID | str) -> str:
@@ -24,9 +26,11 @@ def _is_visible(profile: Profile) -> bool:
 
 
 class ProfileService:
-    def __init__(self, session: AsyncSession, redis: Redis) -> None:
+    def __init__(self, session: AsyncSession, redis: Redis, settings: Settings, storage: PhotoStorage) -> None:
         self.session = session
         self.redis = redis
+        self.settings = settings
+        self.storage = storage
         self.profiles = ProfileRepository(session)
 
     async def _require(self, user_id: uuid.UUID) -> Profile:
@@ -85,6 +89,33 @@ class ProfileService:
         await self._invalidate(user_id)
         return await self.get_me(user_id)
 
+
+    async def add_photo(self, user_id: uuid.UUID, content: bytes) -> PhotoOut:
+        profile = await self._require(user_id)
+        if len(profile.photos) >= self.settings.max_photos:
+            raise Conflict(f"Можно загрузить не более {self.settings.max_photos} фото")
+        if len(content) > self.settings.max_photo_size_bytes:
+            raise BadRequest(f"Файл слишком большой: максимум {self.settings.max_photo_size_bytes // (1024 * 1024)} МБ")
+        if not content:
+            raise BadRequest("Пустой файл")
+        used = {p.position for p in profile.photos}
+        position = next(i for i in range(1, self.settings.max_photos + 1) if i not in used)
+        url = self.storage.save(content)
+        photo = Photo(profile_id=profile.id, url=url, position=position)
+        await self.profiles.add_photo(photo)
+        await self.session.commit()
+        await self._invalidate(user_id)
+        return PhotoOut(id=photo.id, url=photo.url, position=photo.position)
+
+    async def delete_photo(self, user_id: uuid.UUID, photo_id: uuid.UUID) -> None:
+        profile = await self._require(user_id)
+        photo = next((p for p in profile.photos if p.id == photo_id), None)
+        if photo is None:
+            raise NotFound("Фото не найдено")
+        await self.profiles.delete_photo(photo)
+        await self.session.commit()
+        self.storage.delete(photo.url)
+        await self._invalidate(user_id)
 
     async def _invalidate(self, user_id: uuid.UUID) -> None:
         await self.redis.delete(card_key(user_id))

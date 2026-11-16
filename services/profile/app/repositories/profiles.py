@@ -5,7 +5,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.models import Interest, Profile
+from app.models import Interest, Photo, Profile
 
 _FULL = (
     selectinload(Profile.photos),
@@ -36,3 +36,10 @@ class ProfileRepository:
             insert(Interest).values([{"name": n} for n in names]).on_conflict_do_nothing(index_elements=["name"])
         )
         return list(await self.session.scalars(select(Interest).where(Interest.name.in_(names))))
+
+    async def add_photo(self, photo: Photo) -> None:
+        self.session.add(photo)
+        await self.session.flush()
+
+    async def delete_photo(self, photo: Photo) -> None:
+        await self.session.delete(photo)
