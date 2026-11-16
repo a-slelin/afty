@@ -1,7 +1,7 @@
 """initial
 
 Revision ID: 0001
-Revises: 
+Revises:
 Create Date: 2026-10-03 15:24:50.243039
 """
 from collections.abc import Sequence
