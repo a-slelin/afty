@@ -100,3 +100,23 @@ class LookingForUpdate(BaseModel):
         if "undecided" in values and len(values) > 1:
             raise ValueError("«Пока не знаю» нельзя сочетать с другими вариантами")
         return values
+
+
+class ScaleOption(BaseModel):
+    value: int
+    label: str
+
+
+class Question(BaseModel):
+    id: int
+    text: str
+    options: list[ScaleOption]
+
+
+class Answer(BaseModel):
+    question_id: int
+    answer: int = Field(ge=0, le=4, description="4 — да, 3 — скорее да, 2 — нейтрально, 1 — скорее нет, 0 — нет")
+
+
+class TestAnswers(BaseModel):
+    answers: list[Answer]

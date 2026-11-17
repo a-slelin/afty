@@ -4,7 +4,10 @@ from fastapi import APIRouter, File, Response, UploadFile, status
 
 from app.config import settings
 from app.deps import CurrentUserDep, ProfileServiceDep
-from app.schemas.profile import LookingForUpdate, PhotoOut, Preferences, ProfileOut, ProfileUpdate, Visibility
+from app.schemas.profile import (
+    LookingForUpdate, PhotoOut, Preferences, ProfileOut, ProfileUpdate, Question, TestAnswers, Visibility,
+)
+from app.services.questionnaire import QUESTIONS, SCALE
 
 router = APIRouter(prefix="/profiles", tags=["profiles"])
 
@@ -52,3 +55,18 @@ async def put_visibility(data: Visibility, user: CurrentUserDep, service: Profil
 async def put_looking_for(data: LookingForUpdate, user: CurrentUserDep, service: ProfileServiceDep) -> ProfileOut:
     """«Что ищу»: отношения, дружба, прогулки и т. п. (можно несколько)."""
     return await service.set_looking_for(uuid.UUID(user.id), data.looking_for)
+
+
+@router.get("/test/questions", response_model=list[Question])
+async def get_questions(_: CurrentUserDep) -> list[Question]:
+    return [Question(**q, options=SCALE) for q in QUESTIONS]
+
+
+@router.get("/me/test", response_model=TestAnswers)
+async def get_test(user: CurrentUserDep, service: ProfileServiceDep) -> TestAnswers:
+    return await service.get_answers(uuid.UUID(user.id))
+
+
+@router.put("/me/test", response_model=TestAnswers)
+async def put_test(data: TestAnswers, user: CurrentUserDep, service: ProfileServiceDep) -> TestAnswers:
+    return await service.save_answers(uuid.UUID(user.id), data)

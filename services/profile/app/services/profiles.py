@@ -6,9 +6,10 @@ from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
-from app.models import Photo, Preference, Profile
+from app.models import CompatibilityAnswer, Photo, Preference, Profile
 from app.repositories.profiles import ProfileRepository
-from app.schemas.profile import PhotoOut, Preferences, ProfileOut, ProfileUpdate
+from app.schemas.profile import PhotoOut, Preferences, ProfileOut, ProfileUpdate, TestAnswers
+from app.services import questionnaire
 from app.services.storage import PhotoStorage
 
 
@@ -18,6 +19,11 @@ def card_key(user_id: uuid.UUID | str) -> str:
 
 
 CANDIDATES_GENERATION_KEY = "profile:candidates:generation"
+
+
+def test_key(user_id: uuid.UUID | str) -> str:
+    # v2: 5-балльная шкала (маски формата «да/нет» под старым ключом не используются)
+    return f"profile:test:v2:{user_id}"
 
 
 def _is_visible(profile: Profile) -> bool:
@@ -145,6 +151,30 @@ class ProfileService:
         await self.session.commit()
         await self._invalidate(user_id)
         return self.to_out(profile)
+
+    async def get_answers(self, user_id: uuid.UUID) -> TestAnswers:
+        profile = await self._require(user_id)
+        return TestAnswers(answers=[{"question_id": a.question_id, "answer": a.answer} for a in profile.answers])
+
+    async def save_answers(self, user_id: uuid.UUID, data: TestAnswers) -> TestAnswers:
+        profile = await self._require(user_id)
+        answers = {a.question_id: a.answer for a in data.answers}
+        if len(data.answers) != len(questionnaire.QUESTION_IDS) or set(answers) != set(questionnaire.QUESTION_IDS):
+            raise BadRequest("Нужно ответить на все вопросы теста")
+        existing = {a.question_id: a for a in profile.answers}
+        updated = []
+        for question_id, answer in sorted(answers.items()):
+            row = existing.get(question_id)
+            if row is None:
+                row = CompatibilityAnswer(question_id=question_id, answer=answer)
+            else:
+                row.answer = answer
+            updated.append(row)
+        profile.answers = updated
+        await self.session.commit()
+        await self.redis.set(test_key(user_id), questionnaire.to_bitmask(answers))
+        await self._invalidate(user_id)
+        return await self.get_answers(user_id)
 
     async def _invalidate(self, user_id: uuid.UUID) -> None:
         await self.redis.delete(card_key(user_id))
