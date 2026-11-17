@@ -84,3 +84,19 @@ class ProfileOut(BaseModel):
     test_completed: bool
     # Анкета попадает в ленту других, если есть фото, пройден тест и она не скрыта
     is_visible_in_feed: bool
+
+
+class Visibility(BaseModel):
+    is_hidden: bool
+
+
+class LookingForUpdate(BaseModel):
+    looking_for: list[LookingFor] = Field(max_length=8)
+
+    @field_validator("looking_for")
+    @classmethod
+    def _unique(cls, values: list[str]) -> list[str]:
+        values = list(dict.fromkeys(values))
+        if "undecided" in values and len(values) > 1:
+            raise ValueError("«Пока не знаю» нельзя сочетать с другими вариантами")
+        return values

@@ -117,6 +117,35 @@ class ProfileService:
         self.storage.delete(photo.url)
         await self._invalidate(user_id)
 
+    async def get_preferences(self, user_id: uuid.UUID) -> Preferences:
+        return self.to_out(await self._require(user_id)).preferences
+
+    async def set_preferences(self, user_id: uuid.UUID, data: Preferences) -> Preferences:
+        profile = await self._require(user_id)
+        if profile.preference is None:
+            profile.preference = Preference()
+        profile.preference.min_age = data.min_age
+        profile.preference.max_age = data.max_age
+        profile.preference.gender = data.gender
+        profile.preference.city = data.city
+        await self.session.commit()
+        await self._invalidate(user_id)
+        return data
+
+    async def set_hidden(self, user_id: uuid.UUID, is_hidden: bool) -> ProfileOut:
+        profile = await self._require(user_id)
+        profile.is_hidden = is_hidden
+        await self.session.commit()
+        await self._invalidate(user_id)
+        return self.to_out(profile)
+
+    async def set_looking_for(self, user_id: uuid.UUID, looking_for: list[str]) -> ProfileOut:
+        profile = await self._require(user_id)
+        profile.looking_for = looking_for
+        await self.session.commit()
+        await self._invalidate(user_id)
+        return self.to_out(profile)
+
     async def _invalidate(self, user_id: uuid.UUID) -> None:
         await self.redis.delete(card_key(user_id))
         await self.redis.incr(CANDIDATES_GENERATION_KEY)
