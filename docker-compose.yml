@@ -58,6 +58,23 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  matching:
+    build:
+      context: .
+      dockerfile: services/Dockerfile
+      args:
+        SERVICE: matching
+    image: affinity/matching
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://matching_svc:${MATCHING_DB_PASSWORD}@postgres:5432/${POSTGRES_DB}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
 volumes:
   pg_data:
   media:
