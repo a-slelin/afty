@@ -44,3 +44,13 @@ class ChatOut(BaseModel):
     # «был в сети»: сегодня / вчера / давно
     partner_status: PresenceStatus
     last_message: MessageOut | None = None
+
+
+class PresenceOut(BaseModel):
+    user_id: uuid.UUID
+    status: PresenceStatus
+    last_seen_at: datetime | None
+
+
+class TypingOut(BaseModel):
+    typing: bool

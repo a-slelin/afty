@@ -1,10 +1,10 @@
 import uuid
 from datetime import datetime
 
-from fastapi import APIRouter, Query, status
+from fastapi import APIRouter, Query, Response, status
 
 from app.deps import ChatServiceDep, CurrentUserDep
-from app.schemas.chat import ChatOut, MessageOut, SendMessage
+from app.schemas.chat import ChatOut, MessageOut, PresenceOut, SendMessage, TypingOut
 
 router = APIRouter(prefix="/chat", tags=["chat"])
 
@@ -42,3 +42,21 @@ async def history(
 async def send(chat_id: uuid.UUID, data: SendMessage, user: CurrentUserDep, service: ChatServiceDep) -> MessageOut:
     """Отправка через REST (альтернатива WebSocket)."""
     return await service.send(uuid.UUID(user.id), chat_id, data.text)
+
+
+@router.post("/chats/{chat_id}/typing", status_code=status.HTTP_204_NO_CONTENT)
+async def typing(chat_id: uuid.UUID, user: CurrentUserDep, service: ChatServiceDep) -> Response:
+    await service.set_typing(uuid.UUID(user.id), chat_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/chats/{chat_id}/typing", response_model=TypingOut)
+async def is_typing(chat_id: uuid.UUID, user: CurrentUserDep, service: ChatServiceDep) -> TypingOut:
+    """Печатает ли собеседник прямо сейчас."""
+    return TypingOut(typing=await service.is_partner_typing(uuid.UUID(user.id), chat_id))
+
+
+@router.get("/presence/{user_id}", response_model=PresenceOut)
+async def get_presence(user_id: uuid.UUID, _: CurrentUserDep, service: ChatServiceDep) -> PresenceOut:
+    """Статус «был в сети»: today / yesterday / long_ago."""
+    return await service.presence(user_id)

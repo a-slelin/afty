@@ -12,8 +12,9 @@ from app.config import Settings
 from app.models import Chat, Message
 from app.models.chat import CHAT_ACTIVE
 from app.repositories.chat import ChatRepository
-from app.schemas.chat import ChatOut, MessageOut
+from app.schemas.chat import ChatOut, MessageOut, PresenceOut
 from app.services.events import EventBus, typing_key
+
 
 class ChatService:
     def __init__(
@@ -132,6 +133,30 @@ class ChatService:
             [match.user_a, match.user_b], {"type": "message", "chat_id": str(chat.id), "message": out.model_dump()}
         )
         return out
+
+    # --- «печатает…» ---
+
+    async def set_typing(self, user_id: uuid.UUID, chat_id: uuid.UUID) -> None:
+        chat, match = await self._chat_for_user(chat_id, user_id)
+        await self.redis.set(typing_key(chat.id, user_id), 1, ex=self.settings.typing_ttl_seconds)
+        await self.events.publish(
+            [match.partner_of(user_id)],
+            {"type": "typing", "chat_id": str(chat.id), "user_id": str(user_id), "ttl": self.settings.typing_ttl_seconds},
+        )
+
+    async def is_partner_typing(self, user_id: uuid.UUID, chat_id: uuid.UUID) -> bool:
+        chat, match = await self._chat_for_user(chat_id, user_id)
+        return bool(await self.redis.exists(typing_key(chat.id, match.partner_of(user_id))))
+
+    # --- «был в сети» ---
+
+    async def presence(self, user_id: uuid.UUID) -> PresenceOut:
+        ts = await presence.get_last_seen(self.redis, str(user_id))
+        return PresenceOut(
+            user_id=user_id,
+            status=self._status(ts),
+            last_seen_at=datetime.fromtimestamp(ts, UTC) if ts else None,
+        )
 
     async def delete_chat_by_match(self, match_id: uuid.UUID) -> None:
         await self.chats.delete_by_matches([match_id])

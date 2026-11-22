@@ -3,6 +3,7 @@ from affinity_common.app import create_service_app
 from app.api import internal, public
 from app.config import settings
 from app.deps import close_resources
+from app.ws import handler
 
 
 async def on_startup() -> None:
@@ -16,12 +17,13 @@ def create_app():
     app = create_service_app(
         name="chat-service",
         prefix="chat",
-        description="Чаты и сообщения",
+        description="Чаты, сообщения, WebSocket и статусы активности",
         on_startup=on_startup,
         on_shutdown=close_resources,
     )
     app.include_router(public.router)
     app.include_router(internal.router)
+    app.include_router(handler.router)
     return app
 
 
