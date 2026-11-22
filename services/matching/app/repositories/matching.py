@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import and_, delete, or_, select
+from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -90,3 +90,34 @@ class MatchingRepository:
             )
         )
         return found is not None
+
+    async def add_skip(self, from_user: uuid.UUID, to_user: uuid.UUID) -> None:
+        # Повторный пропуск обновляет дату — отсчёт срока скрытия начинается заново
+        await self.session.execute(
+            insert(Skip)
+            .values(from_user=from_user, to_user=to_user)
+            .on_conflict_do_update(index_elements=["from_user", "to_user"], set_={"created_at": func.now()})
+        )
+
+    async def delete_likes_between(self, a: uuid.UUID, b: uuid.UUID) -> None:
+        await self.session.execute(
+            delete(Like).where(
+                or_(and_(Like.from_user == a, Like.to_user == b), and_(Like.from_user == b, Like.to_user == a))
+            )
+        )
+
+    async def delete_match_between(self, a: uuid.UUID, b: uuid.UUID) -> None:
+        user_a, user_b = ordered_pair(a, b)
+        await self.session.execute(delete(Match).where(Match.user_a == user_a, Match.user_b == user_b))
+
+    async def add_block(self, blocker: uuid.UUID, blocked: uuid.UUID) -> None:
+        await self.session.execute(
+            insert(Block).values(blocker_id=blocker, blocked_id=blocked).on_conflict_do_nothing()
+        )
+
+    async def remove_block(self, blocker: uuid.UUID, blocked: uuid.UUID) -> None:
+        await self.session.execute(delete(Block).where(Block.blocker_id == blocker, Block.blocked_id == blocked))
+
+    async def blocks_by(self, blocker: uuid.UUID) -> list[Block]:
+        query = select(Block).where(Block.blocker_id == blocker).order_by(Block.created_at.desc())
+        return list(await self.session.scalars(query))

@@ -1,9 +1,9 @@
 import uuid
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Response, status
 
 from app.deps import CurrentUserDep, MatchingServiceDep
-from app.schemas.matching import FeedCard, LikeRequest, LikeResult, Limits, SuperLikeOut
+from app.schemas.matching import BlockOut, BlockRequest, FeedCard, LikeRequest, LikeResult, Limits, SkipRequest, SuperLikeOut
 
 router = APIRouter(prefix="/matching", tags=["matching"])
 
@@ -29,3 +29,24 @@ async def incoming_super_likes(user: CurrentUserDep, service: MatchingServiceDep
 @router.get("/limits", response_model=Limits)
 async def limits(user: CurrentUserDep, service: MatchingServiceDep) -> Limits:
     return await service.get_limits(uuid.UUID(user.id))
+
+
+@router.post("/skips", status_code=status.HTTP_204_NO_CONTENT)
+async def skip(data: SkipRequest, user: CurrentUserDep, service: MatchingServiceDep) -> Response:
+    """«Пропустить»: анкета скрывается из ленты на SKIP_HIDE_DAYS дней."""
+    await service.skip(uuid.UUID(user.id), data.to_user)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+@router.post("/blocks", status_code=status.HTTP_204_NO_CONTENT)
+async def block(data: BlockRequest, user: CurrentUserDep, service: MatchingServiceDep) -> Response:
+    await service.block(uuid.UUID(user.id), data.user_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+@router.get("/blocks", response_model=list[BlockOut])
+async def blocks(user: CurrentUserDep, service: MatchingServiceDep) -> list[BlockOut]:
+    return await service.blocks(uuid.UUID(user.id))
+
+@router.delete("/blocks/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def unblock(user_id: uuid.UUID, user: CurrentUserDep, service: MatchingServiceDep) -> Response:
+    await service.unblock(uuid.UUID(user.id), user_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

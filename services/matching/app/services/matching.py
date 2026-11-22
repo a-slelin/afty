@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.clients.profile import ProfileClient
 from app.models import Like
 from app.repositories.matching import MatchingRepository
-from app.schemas.matching import FeedCard, LikeRequest, LikeResult, Limits, MatchOut, SuperLikeOut
+from app.schemas.matching import BlockOut, FeedCard, LikeRequest, LikeResult, Limits, MatchOut, SuperLikeOut
 from app.services.limits import LIKE, SUPER, DailyLimits
 
 
@@ -117,3 +117,29 @@ class MatchingService:
             skip_hide_days=self.skip_hide_days,
             super_like_default_message=self.default_super_message,
         )
+
+    async def skip(self, user_id: uuid.UUID, target: uuid.UUID) -> None:
+        if target == user_id:
+            raise BadRequest("Нельзя пропустить самого себя")
+        if await self.profiles.card(target) is None:
+            raise NotFound("Анкета не найдена")
+        await self.repo.add_skip(user_id, target)
+        await self.session.commit()
+
+    async def block(self, user_id: uuid.UUID, target: uuid.UUID) -> None:
+        if target == user_id:
+            raise BadRequest("Нельзя заблокировать самого себя")
+        await self.repo.add_block(user_id, target)
+        # После разблокировки знакомства начинаются с чистого листа.
+        await self.repo.delete_match_between(user_id, target)
+        await self.repo.delete_likes_between(user_id, target)
+        await self.session.commit()
+
+    async def unblock(self, user_id: uuid.UUID, target: uuid.UUID) -> None:
+        await self.repo.remove_block(user_id, target)
+        await self.session.commit()
+
+    async def blocks(self, user_id: uuid.UUID) -> list[BlockOut]:
+        blocks = await self.repo.blocks_by(user_id)
+        cards = await self.profiles.cards([b.blocked_id for b in blocks])
+        return [BlockOut(user_id=b.blocked_id, user=cards.get(b.blocked_id), created_at=b.created_at) for b in blocks]

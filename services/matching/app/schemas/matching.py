@@ -57,3 +57,16 @@ class Limits(BaseModel):
     skip_hide_days: int = 7
     # Текст, который уйдёт с супер-лайком, если не написать своё сообщение
     super_like_default_message: str = ""
+
+
+class SkipRequest(BaseModel):
+    to_user: uuid.UUID
+
+class BlockRequest(BaseModel):
+    user_id: uuid.UUID
+
+class BlockOut(BaseModel):
+    user_id: uuid.UUID
+    # Карточка заблокированного (None, если анкета удалена)
+    user: Card | None = None
+    created_at: datetime
