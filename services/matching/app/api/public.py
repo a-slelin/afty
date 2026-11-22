@@ -3,7 +3,7 @@ import uuid
 from fastapi import APIRouter, Query, Response, status
 
 from app.deps import CurrentUserDep, MatchingServiceDep
-from app.schemas.matching import BlockOut, BlockRequest, FeedCard, LikeRequest, LikeResult, Limits, SkipRequest, SuperLikeOut
+from app.schemas.matching import BlockOut, BlockRequest, FeedCard, LikeRequest, LikeResult, Limits, MatchOut, SkipRequest, SuperLikeOut
 
 router = APIRouter(prefix="/matching", tags=["matching"])
 
@@ -50,3 +50,8 @@ async def blocks(user: CurrentUserDep, service: MatchingServiceDep) -> list[Bloc
 async def unblock(user_id: uuid.UUID, user: CurrentUserDep, service: MatchingServiceDep) -> Response:
     await service.unblock(uuid.UUID(user.id), user_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/matches", response_model=list[MatchOut])
+async def matches(user: CurrentUserDep, service: MatchingServiceDep) -> list[MatchOut]:
+    return await service.matches(uuid.UUID(user.id))

@@ -121,3 +121,9 @@ class MatchingRepository:
     async def blocks_by(self, blocker: uuid.UUID) -> list[Block]:
         query = select(Block).where(Block.blocker_id == blocker).order_by(Block.created_at.desc())
         return list(await self.session.scalars(query))
+
+    async def matches_of(self, user_id: uuid.UUID) -> list[Match]:
+        query = (
+            select(Match).where(or_(Match.user_a == user_id, Match.user_b == user_id)).order_by(Match.created_at.desc())
+        )
+        return list(await self.session.scalars(query))

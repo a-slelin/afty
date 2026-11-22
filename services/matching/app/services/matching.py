@@ -6,10 +6,14 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.clients.profile import ProfileClient
-from app.models import Like
+from app.models import Like, Match
 from app.repositories.matching import MatchingRepository
 from app.schemas.matching import BlockOut, FeedCard, LikeRequest, LikeResult, Limits, MatchOut, SuperLikeOut
 from app.services.limits import LIKE, SUPER, DailyLimits
+
+
+def partner_of(match: Match, user_id: uuid.UUID) -> uuid.UUID:
+    return match.user_b if match.user_a == user_id else match.user_a
 
 
 class MatchingService:
@@ -143,3 +147,16 @@ class MatchingService:
         blocks = await self.repo.blocks_by(user_id)
         cards = await self.profiles.cards([b.blocked_id for b in blocks])
         return [BlockOut(user_id=b.blocked_id, user=cards.get(b.blocked_id), created_at=b.created_at) for b in blocks]
+
+    async def matches(self, user_id: uuid.UUID) -> list[MatchOut]:
+        matches = await self.repo.matches_of(user_id)
+        cards = await self.profiles.cards([partner_of(m, user_id) for m in matches], user_id)
+        return [
+            MatchOut(
+                id=m.id,
+                user=cards.get(partner_of(m, user_id)),
+                compatibility=m.compatibility,
+                created_at=m.created_at,
+            )
+            for m in matches
+        ]
