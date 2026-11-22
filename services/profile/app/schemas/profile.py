@@ -120,3 +120,34 @@ class Answer(BaseModel):
 
 class TestAnswers(BaseModel):
     answers: list[Answer]
+
+
+class Card(BaseModel):
+    """Публичная карточка анкеты (лента, мэтчи, чат)."""
+
+    user_id: uuid.UUID
+    display_name: str
+    age: int
+    gender: str
+    city: str
+    bio: str
+    interests: list[str]
+    looking_for: list[str] = Field(default_factory=list)
+    photos: list[str]
+    is_hidden: bool = False
+    compatibility: int | None = None
+
+
+class CardsRequest(BaseModel):
+    user_ids: list[uuid.UUID] = Field(max_length=500)
+    viewer_id: uuid.UUID | None = None
+
+
+class FeedRequest(BaseModel):
+    user_id: uuid.UUID
+    exclude: list[uuid.UUID] = Field(default_factory=list)
+    limit: int = Field(default=10, ge=1, le=50)
+
+
+class CompatibilityOut(BaseModel):
+    compatibility: int | None

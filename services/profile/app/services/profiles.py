@@ -1,3 +1,4 @@
+import json
 import uuid
 
 from affinity_common.errors import BadRequest, Conflict, NotFound
@@ -8,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import Settings
 from app.models import CompatibilityAnswer, Photo, Preference, Profile
 from app.repositories.profiles import ProfileRepository
-from app.schemas.profile import PhotoOut, Preferences, ProfileOut, ProfileUpdate, TestAnswers
+from app.schemas.profile import Card, PhotoOut, Preferences, ProfileOut, ProfileUpdate, TestAnswers
 from app.services import questionnaire
 from app.services.storage import PhotoStorage
 
@@ -21,6 +22,10 @@ def card_key(user_id: uuid.UUID | str) -> str:
 CANDIDATES_GENERATION_KEY = "profile:candidates:generation"
 
 
+def candidates_key(user_id: uuid.UUID | str, generation: int | str = 0) -> str:
+    return f"profile:candidates:{generation}:{user_id}"
+
+
 def test_key(user_id: uuid.UUID | str) -> str:
     # v2: 5-балльная шкала (маски формата «да/нет» под старым ключом не используются)
     return f"profile:test:v2:{user_id}"
@@ -29,6 +34,21 @@ def test_key(user_id: uuid.UUID | str) -> str:
 def _is_visible(profile: Profile) -> bool:
     return not profile.is_hidden and bool(profile.photos) and bool(profile.answers)
 
+
+
+def _to_card(profile: Profile) -> Card:
+    return Card(
+        user_id=profile.user_id,
+        display_name=profile.display_name,
+        age=age_on(profile.birth_date),
+        gender=profile.gender,
+        city=profile.city,
+        bio=profile.bio,
+        interests=[i.name for i in profile.interests],
+        looking_for=list(profile.looking_for or []),
+        photos=[p.url for p in profile.photos],
+        is_hidden=profile.is_hidden,
+    )
 
 
 class ProfileService:
@@ -175,6 +195,76 @@ class ProfileService:
         await self.redis.set(test_key(user_id), questionnaire.to_bitmask(answers))
         await self._invalidate(user_id)
         return await self.get_answers(user_id)
+
+    async def _masks(self, user_ids: list[uuid.UUID]) -> dict[uuid.UUID, int | None]:
+        """Битовые маски ответов из Redis; отсутствующие догружаются из БД."""
+        if not user_ids:
+            return {}
+        values = await self.redis.mget([test_key(u) for u in user_ids])
+        masks: dict[uuid.UUID, int | None] = {u: int(v) if v is not None else None for u, v in zip(user_ids, values)}
+        missing = [u for u, m in masks.items() if m is None]
+        for profile in await self.profiles.list_by_users(missing):
+            if profile.answers:
+                mask = questionnaire.to_bitmask({a.question_id: a.answer for a in profile.answers})
+                masks[profile.user_id] = mask
+                await self.redis.set(test_key(profile.user_id), mask)
+        return masks
+
+    async def compatibility_with(self, viewer_id: uuid.UUID, user_ids: list[uuid.UUID]) -> dict[uuid.UUID, int | None]:
+        masks = await self._masks([viewer_id, *user_ids])
+        own = masks.get(viewer_id)
+        result: dict[uuid.UUID, int | None] = {}
+        for user_id in user_ids:
+            other = masks.get(user_id)
+            result[user_id] = (
+                questionnaire.compatibility_percent(own, other) if own is not None and other is not None else None
+            )
+        return result
+
+    async def cards(self, user_ids: list[uuid.UUID], viewer_id: uuid.UUID | None = None) -> list[Card]:
+        """Карточки в порядке user_ids (кэш в Redis по id), с % совместимости относительно viewer_id."""
+        if not user_ids:
+            return []
+        cached = await self.redis.mget([card_key(u) for u in user_ids])
+        cards: dict[uuid.UUID, Card] = {}
+        for user_id, raw in zip(user_ids, cached):
+            if raw is not None:
+                cards[user_id] = Card.model_validate_json(raw)
+        missing = [u for u in user_ids if u not in cards]
+        for profile in await self.profiles.list_by_users(missing):
+            card = _to_card(profile)
+            cards[profile.user_id] = card
+            await self.redis.set(
+                card_key(profile.user_id), card.model_dump_json(), ex=self.settings.card_cache_ttl_seconds
+            )
+        result = [cards[u] for u in user_ids if u in cards]
+        if viewer_id is not None:
+            compat = await self.compatibility_with(viewer_id, [c.user_id for c in result])
+            result = [c.model_copy(update={"compatibility": compat.get(c.user_id)}) for c in result]
+        return result
+
+    async def feed(self, user_id: uuid.UUID, exclude: list[uuid.UUID], limit: int) -> list[Card]:
+        candidates = await self._candidates(user_id)
+        excluded = set(exclude)
+        remaining = [c for c in candidates if c not in excluded]
+        # Сначала самые совместимые
+        compat = await self.compatibility_with(user_id, remaining)
+        remaining.sort(key=lambda u: compat.get(u) if compat.get(u) is not None else -1, reverse=True)
+        cards = await self.cards(remaining[: limit * 2], user_id)
+        # Кэш кандидатов может отставать — скрытые за это время анкеты отфильтровываем
+        return [c for c in cards if not c.is_hidden][:limit]
+
+    async def _candidates(self, user_id: uuid.UUID) -> list[uuid.UUID]:
+        generation = await self.redis.get(CANDIDATES_GENERATION_KEY) or 0
+        key = candidates_key(user_id, generation)
+        cached = await self.redis.get(key)
+        if cached is not None:
+            return [uuid.UUID(u) for u in json.loads(cached)]
+        profile = await self._require(user_id)
+        preference = profile.preference or Preference(min_age=18, max_age=100, gender="any", city=None)
+        ids = await self.profiles.candidate_user_ids(profile, preference, self.settings.max_candidates)
+        await self.redis.set(key, json.dumps([str(u) for u in ids]), ex=self.settings.candidates_cache_ttl_seconds)
+        return ids
 
     async def _invalidate(self, user_id: uuid.UUID) -> None:
         await self.redis.delete(card_key(user_id))
