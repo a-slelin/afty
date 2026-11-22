@@ -127,3 +127,6 @@ class MatchingRepository:
             select(Match).where(or_(Match.user_a == user_id, Match.user_b == user_id)).order_by(Match.created_at.desc())
         )
         return list(await self.session.scalars(query))
+
+    async def get_match(self, match_id: uuid.UUID) -> Match | None:
+        return await self.session.get(Match, match_id)

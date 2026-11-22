@@ -1,0 +1,52 @@
+from typing import Annotated
+
+from affinity_common.db import Database
+from affinity_common.http import InternalClient
+from affinity_common.redis import make_redis
+from affinity_common.security import AuthGuard, CurrentUser
+from fastapi import Depends
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.clients.services import MatchingClient, ProfileClient
+from app.config import settings
+from app.services.chat import ChatService
+
+db = Database(settings.database_url)
+redis = make_redis(settings.redis_url)
+guard = AuthGuard(settings, redis)
+
+
+def _client(url: str, name: str) -> InternalClient:
+    return InternalClient(url, settings.internal_token, settings.internal_timeout_seconds, name)
+
+
+matching_http = _client(settings.matching_service_url, "matching")
+profile_http = _client(settings.profile_service_url, "profile")
+
+SessionDep = Annotated[AsyncSession, Depends(db.session)]
+CurrentUserDep = Annotated[CurrentUser, Depends(guard.current_user)]
+InternalDep = Depends(guard.internal)
+
+
+def make_chat_service(session: AsyncSession) -> ChatService:
+    return ChatService(
+        session,
+        redis,
+        settings,
+        MatchingClient(matching_http),
+        ProfileClient(profile_http),
+    )
+
+
+def get_chat_service(session: SessionDep) -> ChatService:
+    return make_chat_service(session)
+
+
+ChatServiceDep = Annotated[ChatService, Depends(get_chat_service)]
+
+
+async def close_resources() -> None:
+    for client in (matching_http, profile_http):
+        await client.close()
+    await redis.aclose()
+    await db.dispose()

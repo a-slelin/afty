@@ -1,0 +1,138 @@
+import uuid
+from datetime import UTC, datetime
+
+from affinity_common import presence
+from affinity_common.errors import BadRequest, Conflict, Forbidden, NotFound
+from affinity_common.redis import rate_limit
+from redis.asyncio import Redis
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.clients.services import MatchInfo, MatchingClient, ProfileClient
+from app.config import Settings
+from app.models import Chat, Message
+from app.models.chat import CHAT_ACTIVE
+from app.repositories.chat import ChatRepository
+from app.schemas.chat import ChatOut, MessageOut
+from app.services.events import EventBus, typing_key
+
+class ChatService:
+    def __init__(
+        self,
+        session: AsyncSession,
+        redis: Redis,
+        settings: Settings,
+        matching: MatchingClient,
+        profiles: ProfileClient,
+    ) -> None:
+        self.session = session
+        self.redis = redis
+        self.settings = settings
+        self.matching = matching
+        self.profiles = profiles
+        self.chats = ChatRepository(session)
+        self.events = EventBus(redis)
+
+    # --- доступ к чату ---
+
+    async def _chat_for_user(self, chat_id: uuid.UUID, user_id: uuid.UUID) -> tuple[Chat, MatchInfo]:
+        """Чат доступен, только если мэтч существует (проверка через matching-service) и пользователь в нём."""
+        chat = await self.chats.get(chat_id)
+        if chat is None:
+            raise NotFound("Чат не найден")
+        match = await self.matching.get_match(chat.match_id)
+        if match is None or not match.has(user_id):
+            raise Forbidden("Чат недоступен")
+        return chat, match
+
+    def _status(self, ts: int | None) -> str:
+        return presence.status_from_timestamp(ts, self.settings.app_timezone)
+
+    async def list_chats(self, user_id: uuid.UUID) -> list[ChatOut]:
+        matches = await self.matching.user_matches(user_id)
+        if not matches:
+            return []
+        chats = await self.chats.get_or_create_for_matches([m.id for m in matches])
+        await self.session.commit()
+        by_match = {m.id: m for m in matches}
+        partners = [by_match[c.match_id].partner_of(user_id) for c in chats]
+        cards = await self.profiles.cards(partners, user_id)
+        last = await self.chats.last_messages([c.id for c in chats])
+        result = []
+        for chat, partner_id in zip(chats, partners):
+            result.append(
+                ChatOut(
+                    id=chat.id,
+                    match_id=chat.match_id,
+                    status=chat.status,
+                    last_message_at=chat.last_message_at,
+                    partner_id=partner_id,
+                    partner=cards.get(partner_id),
+                    partner_status=self._status(await presence.get_last_seen(self.redis, str(partner_id))),
+                    last_message=MessageOut.model_validate(last[chat.id]) if chat.id in last else None,
+                )
+            )
+        epoch = datetime.min.replace(tzinfo=UTC)
+        result.sort(key=lambda c: c.last_message_at or epoch, reverse=True)
+        return result
+
+    async def chat_by_match(self, user_id: uuid.UUID, match_id: uuid.UUID) -> ChatOut:
+        match = await self.matching.get_match(match_id)
+        if match is None or not match.has(user_id):
+            raise NotFound("Мэтч не найден")
+        (chat,) = await self.chats.get_or_create_for_matches([match_id])
+        await self.session.commit()
+        return await self.get_chat(user_id, chat.id)
+
+    async def get_chat(self, user_id: uuid.UUID, chat_id: uuid.UUID) -> ChatOut:
+        chat, match = await self._chat_for_user(chat_id, user_id)
+        partner_id = match.partner_of(user_id)
+        cards = await self.profiles.cards([partner_id], user_id)
+        last = await self.chats.last_messages([chat.id])
+        return ChatOut(
+            id=chat.id,
+            match_id=chat.match_id,
+            status=chat.status,
+            last_message_at=chat.last_message_at,
+            partner_id=partner_id,
+            partner=cards.get(partner_id),
+            partner_status=self._status(await presence.get_last_seen(self.redis, str(partner_id))),
+            last_message=MessageOut.model_validate(last[chat.id]) if chat.id in last else None,
+        )
+
+    # --- сообщения ---
+
+    async def history(
+        self, user_id: uuid.UUID, chat_id: uuid.UUID, before: datetime | None, limit: int
+    ) -> list[MessageOut]:
+        await self._chat_for_user(chat_id, user_id)
+        return [MessageOut.model_validate(m) for m in await self.chats.messages(chat_id, before, limit)]
+
+    async def send(self, user_id: uuid.UUID, chat_id: uuid.UUID, text: str) -> MessageOut:
+        text = text.strip()
+        if not text:
+            raise BadRequest("Пустое сообщение")
+        if len(text) > self.settings.message_max_length:
+            raise BadRequest("Сообщение слишком длинное")
+        await rate_limit(
+            self.redis,
+            f"message:{user_id}",
+            self.settings.message_rate_limit,
+            self.settings.message_rate_window_seconds,
+        )
+        chat, match = await self._chat_for_user(chat_id, user_id)
+        if chat.status != CHAT_ACTIVE:
+            raise Conflict("Чат в архиве из-за долгой неактивности — доступен только для чтения")
+        message = Message(chat_id=chat.id, sender_id=user_id, text=text)
+        await self.chats.add_message(message)
+        chat.last_message_at = message.sent_at
+        await self.session.commit()
+        out = MessageOut.model_validate(message)
+        await self.redis.delete(typing_key(chat.id, user_id))
+        await self.events.publish(
+            [match.user_a, match.user_b], {"type": "message", "chat_id": str(chat.id), "message": out.model_dump()}
+        )
+        return out
+
+    async def delete_chat_by_match(self, match_id: uuid.UUID) -> None:
+        await self.chats.delete_by_matches([match_id])
+        await self.session.commit()

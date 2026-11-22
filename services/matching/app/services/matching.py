@@ -5,6 +5,7 @@ from affinity_common.errors import BadRequest, Conflict, Forbidden, NotFound
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.clients.chat import ChatClient
 from app.clients.profile import ProfileClient
 from app.models import Like, Match
 from app.repositories.matching import MatchingRepository
@@ -22,12 +23,14 @@ class MatchingService:
         session: AsyncSession,
         profiles: ProfileClient,
         limits: DailyLimits,
+        chats: ChatClient,
         *,
         skip_hide_days: int = 7,
         default_super_message: str = "Привет! Мне очень понравилась твоя анкета ✨",
     ) -> None:
         self.session = session
         self.limits = limits
+        self.chats = chats
         self.default_super_message = default_super_message
         self.repo = MatchingRepository(session)
         self.profiles = profiles
@@ -133,11 +136,14 @@ class MatchingService:
     async def block(self, user_id: uuid.UUID, target: uuid.UUID) -> None:
         if target == user_id:
             raise BadRequest("Нельзя заблокировать самого себя")
+        match = await self.repo.get_match_between(user_id, target)
         await self.repo.add_block(user_id, target)
         # После разблокировки знакомства начинаются с чистого листа.
         await self.repo.delete_match_between(user_id, target)
         await self.repo.delete_likes_between(user_id, target)
         await self.session.commit()
+        if match is not None:
+            await self.chats.delete_chat(match.id)
 
     async def unblock(self, user_id: uuid.UUID, target: uuid.UUID) -> None:
         await self.repo.remove_block(user_id, target)
@@ -160,3 +166,9 @@ class MatchingService:
             )
             for m in matches
         ]
+
+    async def get_match(self, match_id: uuid.UUID) -> Match:
+        match = await self.repo.get_match(match_id)
+        if match is None:
+            raise NotFound("Мэтч не найден")
+        return match

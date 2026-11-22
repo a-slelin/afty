@@ -70,3 +70,10 @@ class BlockOut(BaseModel):
     # Карточка заблокированного (None, если анкета удалена)
     user: Card | None = None
     created_at: datetime
+
+
+class InternalMatch(BaseModel):
+    id: uuid.UUID
+    user_a: uuid.UUID
+    user_b: uuid.UUID
+    created_at: datetime
