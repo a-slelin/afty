@@ -49,3 +49,11 @@ class ProfileClient:
             json={"user_ids": [str(u) for u in user_ids], "viewer_id": str(viewer_id) if viewer_id else None},
         )
         return {uuid.UUID(c["user_id"]): Card.model_validate(c) for c in data}
+
+
+class AuthClient:
+    def __init__(self, client: InternalClient) -> None:
+        self._client = client
+
+    async def user_exists(self, user_id: uuid.UUID) -> bool:
+        return await self._client.request("GET", f"/internal/users/{user_id}", allow_404=True) is not None

@@ -58,3 +58,9 @@ class MeResponse(BaseModel):
     role: str
     consent_at: datetime
     created_at: datetime
+
+
+class InternalUser(BaseModel):
+    id: uuid.UUID
+    role: str
+    is_active: bool

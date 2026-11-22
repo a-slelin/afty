@@ -22,6 +22,7 @@ def get_redis() -> Redis:
 
 SessionDep = Annotated[AsyncSession, Depends(db.session)]
 CurrentUserDep = Annotated[CurrentUser, Depends(guard.current_user)]
+InternalDep = Depends(guard.internal)
 
 
 def get_auth_service(session: SessionDep, redis: Annotated[Redis, Depends(get_redis)]) -> AuthService:

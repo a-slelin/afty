@@ -1,5 +1,6 @@
+import logging
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from affinity_common import presence
 from affinity_common.errors import BadRequest, Conflict, Forbidden, NotFound
@@ -7,13 +8,16 @@ from affinity_common.redis import rate_limit
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.clients.services import MatchInfo, MatchingClient, ProfileClient
+from app.clients.services import AuthClient, MatchInfo, MatchingClient, ProfileClient
 from app.config import Settings
-from app.models import Chat, Message
+from app.models import Chat, Message, Report
 from app.models.chat import CHAT_ACTIVE
-from app.repositories.chat import ChatRepository
-from app.schemas.chat import ChatOut, MessageOut, PresenceOut
+from app.repositories.chat import ChatRepository, ReportRepository
+from app.schemas.chat import ChatOut, MessageOut, PresenceOut, ReportOut
 from app.services.events import EventBus, typing_key
+
+
+logger = logging.getLogger(__name__)
 
 
 class ChatService:
@@ -24,13 +28,16 @@ class ChatService:
         settings: Settings,
         matching: MatchingClient,
         profiles: ProfileClient,
+        auth: AuthClient,
     ) -> None:
         self.session = session
         self.redis = redis
         self.settings = settings
         self.matching = matching
         self.profiles = profiles
+        self.auth = auth
         self.chats = ChatRepository(session)
+        self.reports = ReportRepository(session)
         self.events = EventBus(redis)
 
     # --- доступ к чату ---
@@ -161,3 +168,22 @@ class ChatService:
     async def delete_chat_by_match(self, match_id: uuid.UUID) -> None:
         await self.chats.delete_by_matches([match_id])
         await self.session.commit()
+
+    async def report(self, reporter_id: uuid.UUID, target_id: uuid.UUID, reason: str) -> ReportOut:
+        if reporter_id == target_id:
+            raise BadRequest("Нельзя пожаловаться на самого себя")
+        if not await self.auth.user_exists(target_id):
+            raise NotFound("Пользователь не найден")
+        if await self.reports.has_open(reporter_id, target_id):
+            raise Conflict("Вы уже пожаловались на этого пользователя — жалоба на рассмотрении")
+        report = await self.reports.add(Report(reporter_id=reporter_id, target_id=target_id, reason=reason.strip()))
+        await self.session.commit()
+        return ReportOut.model_validate(report)
+
+    async def archive_inactive(self) -> int:
+        threshold = datetime.now(UTC) - timedelta(days=self.settings.chat_archive_days)
+        count = await self.chats.archive_inactive(threshold)
+        await self.session.commit()
+        if count:
+            logger.info("archived %s inactive chats", count)
+        return count

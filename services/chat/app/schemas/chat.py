@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 PresenceStatus = Literal["today", "yesterday", "long_ago"]
 
@@ -54,3 +54,34 @@ class PresenceOut(BaseModel):
 
 class TypingOut(BaseModel):
     typing: bool
+
+
+class ReportRequest(BaseModel):
+    target_id: uuid.UUID
+    reason: str = Field(min_length=3, max_length=1000)
+
+    @field_validator("reason")
+    @classmethod
+    def _strip(cls, value: str) -> str:
+        value = value.strip()
+        if len(value) < 3:
+            raise ValueError("Опишите причину жалобы (минимум 3 символа)")
+        return value
+
+
+class ReportOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    reporter_id: uuid.UUID
+    target_id: uuid.UUID
+    reason: str
+    status: str
+    created_at: datetime
+    # Имена из анкет — заполняются в списке жалоб администратора
+    reporter_name: str | None = None
+    target_name: str | None = None
+
+
+class ArchiveResult(BaseModel):
+    archived: int

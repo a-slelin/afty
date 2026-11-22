@@ -1,3 +1,5 @@
+"""Синглтоны сервиса и FastAPI-зависимости. В тестах подменяются через app.dependency_overrides."""
+
 from typing import Annotated
 
 from affinity_common.db import Database
@@ -7,7 +9,7 @@ from affinity_common.security import AuthGuard, CurrentUser
 from fastapi import Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.clients.services import MatchingClient, ProfileClient
+from app.clients.services import AuthClient, MatchingClient, ProfileClient
 from app.config import settings
 from app.services.chat import ChatService
 
@@ -22,6 +24,7 @@ def _client(url: str, name: str) -> InternalClient:
 
 matching_http = _client(settings.matching_service_url, "matching")
 profile_http = _client(settings.profile_service_url, "profile")
+auth_http = _client(settings.auth_service_url, "auth")
 
 SessionDep = Annotated[AsyncSession, Depends(db.session)]
 CurrentUserDep = Annotated[CurrentUser, Depends(guard.current_user)]
@@ -35,6 +38,7 @@ def make_chat_service(session: AsyncSession) -> ChatService:
         settings,
         MatchingClient(matching_http),
         ProfileClient(profile_http),
+        AuthClient(auth_http),
     )
 
 
@@ -46,7 +50,7 @@ ChatServiceDep = Annotated[ChatService, Depends(get_chat_service)]
 
 
 async def close_resources() -> None:
-    for client in (matching_http, profile_http):
+    for client in (matching_http, profile_http, auth_http):
         await client.close()
     await redis.aclose()
     await db.dispose()
