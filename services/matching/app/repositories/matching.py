@@ -1,10 +1,15 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import select
+from sqlalchemy import and_, delete, or_, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Block, Like, Skip
+from app.models import Block, Like, Match, Skip
+
+
+def ordered_pair(a: uuid.UUID, b: uuid.UUID) -> tuple[uuid.UUID, uuid.UUID]:
+    return (a, b) if str(a) < str(b) else (b, a)
 
 
 class MatchingRepository:
@@ -33,3 +38,55 @@ class MatchingRepository:
         by_me = await self.session.scalars(select(Block.blocked_id).where(Block.blocker_id == user_id))
         me_by = await self.session.scalars(select(Block.blocker_id).where(Block.blocked_id == user_id))
         return set(by_me) | set(me_by)
+
+    async def get_like(self, from_user: uuid.UUID, to_user: uuid.UUID) -> Like | None:
+        return await self.session.scalar(select(Like).where(Like.from_user == from_user, Like.to_user == to_user))
+
+    async def add_like(self, like: Like) -> None:
+        self.session.add(like)
+        await self.session.flush()
+
+    async def delete_skip(self, from_user: uuid.UUID, to_user: uuid.UUID) -> None:
+        await self.session.execute(delete(Skip).where(Skip.from_user == from_user, Skip.to_user == to_user))
+
+    async def incoming_super_likes(self, user_id: uuid.UUID, skipped_after: datetime) -> list[Like]:
+        """Супер-лайки мне, на которые я ещё не ответил (ни лайком, ни недавним пропуском)."""
+        my_likes = select(Like.to_user).where(Like.from_user == user_id)
+        my_skips = select(Skip.to_user).where(Skip.from_user == user_id, Skip.created_at > skipped_after)
+        query = (
+            select(Like)
+            .where(
+                Like.to_user == user_id,
+                Like.is_super.is_(True),
+                Like.from_user.not_in(my_likes),
+                Like.from_user.not_in(my_skips),
+            )
+            .order_by(Like.created_at.desc())
+        )
+        return list(await self.session.scalars(query))
+
+    async def get_match_between(self, a: uuid.UUID, b: uuid.UUID) -> Match | None:
+        user_a, user_b = ordered_pair(a, b)
+        return await self.session.scalar(select(Match).where(Match.user_a == user_a, Match.user_b == user_b))
+
+    async def add_match(self, a: uuid.UUID, b: uuid.UUID, compatibility: int | None) -> Match:
+        user_a, user_b = ordered_pair(a, b)
+        await self.session.execute(
+            insert(Match)
+            .values(id=uuid.uuid4(), user_a=user_a, user_b=user_b, compatibility=compatibility)
+            .on_conflict_do_nothing(index_elements=["user_a", "user_b"])
+        )
+        match = await self.get_match_between(a, b)
+        assert match is not None
+        return match
+
+    async def is_blocked_between(self, a: uuid.UUID, b: uuid.UUID) -> bool:
+        found = await self.session.scalar(
+            select(Block.blocker_id).where(
+                or_(
+                    and_(Block.blocker_id == a, Block.blocked_id == b),
+                    and_(Block.blocker_id == b, Block.blocked_id == a),
+                )
+            )
+        )
+        return found is not None

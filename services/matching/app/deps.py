@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.clients.profile import ProfileClient
 from app.config import settings
+from app.services.limits import LIKE, SUPER, DailyLimits
 from app.services.matching import MatchingService
 
 
@@ -24,6 +25,12 @@ def get_profile_client() -> ProfileClient:
     return ProfileClient(profile_http)
 
 
+def get_limits() -> DailyLimits:
+    return DailyLimits(
+        redis, settings.app_timezone, {LIKE: settings.daily_like_limit, SUPER: settings.daily_super_like_limit}
+    )
+
+
 SessionDep = Annotated[AsyncSession, Depends(db.session)]
 CurrentUserDep = Annotated[CurrentUser, Depends(guard.current_user)]
 
@@ -31,8 +38,13 @@ CurrentUserDep = Annotated[CurrentUser, Depends(guard.current_user)]
 def get_matching_service(
     session: SessionDep,
     profiles: Annotated[ProfileClient, Depends(get_profile_client)],
+    limits: Annotated[DailyLimits, Depends(get_limits)],
 ) -> MatchingService:
-    return MatchingService(session, profiles, skip_hide_days=settings.skip_hide_days)
+    return MatchingService(
+        session, profiles, limits,
+        skip_hide_days=settings.skip_hide_days,
+        default_super_message=settings.super_like_default_message,
+    )
 
 
 MatchingServiceDep = Annotated[MatchingService, Depends(get_matching_service)]

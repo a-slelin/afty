@@ -1,15 +1,30 @@
 import uuid
 from datetime import UTC, datetime, timedelta
 
+from affinity_common.errors import BadRequest, Conflict, Forbidden, NotFound
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.clients.profile import ProfileClient
+from app.models import Like
 from app.repositories.matching import MatchingRepository
-from app.schemas.matching import FeedCard
+from app.schemas.matching import FeedCard, LikeRequest, LikeResult, Limits, MatchOut, SuperLikeOut
+from app.services.limits import LIKE, SUPER, DailyLimits
 
 
 class MatchingService:
-    def __init__(self, session: AsyncSession, profiles: ProfileClient, *, skip_hide_days: int = 7) -> None:
+    def __init__(
+        self,
+        session: AsyncSession,
+        profiles: ProfileClient,
+        limits: DailyLimits,
+        *,
+        skip_hide_days: int = 7,
+        default_super_message: str = "Привет! Мне очень понравилась твоя анкета ✨",
+    ) -> None:
+        self.session = session
+        self.limits = limits
+        self.default_super_message = default_super_message
         self.repo = MatchingRepository(session)
         self.profiles = profiles
         self.skip_hide_days = skip_hide_days
@@ -24,3 +39,81 @@ class MatchingService:
         cards = await self.profiles.feed(user_id, exclude, limit)
         messages = await self.repo.super_like_messages_from([c.user_id for c in cards], user_id)
         return [FeedCard(**c.model_dump(), super_like_message=messages.get(c.user_id)) for c in cards]
+
+    async def like(self, user_id: uuid.UUID, data: LikeRequest) -> LikeResult:
+        target = data.to_user
+        if target == user_id:
+            raise BadRequest("Нельзя лайкнуть самого себя")
+        message = (data.message or "").strip() or None
+        if data.is_super and not message:
+            # Пользователь не захотел писать сам — отправляем сообщение-заглушку
+            message = self.default_super_message
+        if not data.is_super and message:
+            raise BadRequest("Сообщение можно отправить только с супер-лайком")
+
+        if await self.profiles.card(user_id) is None:
+            raise Forbidden("Сначала заполните анкету — без неё нельзя ставить лайки")
+        card = await self.profiles.card(target)
+        if card is None or card.get("is_hidden"):
+            raise NotFound("Анкета не найдена")
+        if await self.repo.is_blocked_between(user_id, target):
+            raise Forbidden("Пользователь недоступен")
+        if await self.repo.get_like(user_id, target):
+            raise Conflict("Вы уже лайкнули эту анкету")
+
+        kind = SUPER if data.is_super else LIKE
+        await self.limits.consume(kind, user_id)
+        try:
+            await self.repo.add_like(Like(from_user=user_id, to_user=target, is_super=data.is_super, message=message))
+            await self.repo.delete_skip(user_id, target)
+            match = None
+            if await self.repo.get_like(target, user_id):
+                compatibility = await self.profiles.compatibility(user_id, target)
+                match = await self.repo.add_match(user_id, target, compatibility)
+            await self.session.commit()
+        except IntegrityError as exc:
+            await self.session.rollback()
+            await self.limits.refund(kind, user_id)
+            raise Conflict("Вы уже лайкнули эту анкету") from exc
+        except Exception:
+            await self.session.rollback()
+            await self.limits.refund(kind, user_id)
+            raise
+
+        if match is None and await self.repo.get_like(target, user_id):
+            # Встречный лайк мог быть зафиксирован одновременно с нашим: ни одна из двух транзакций
+            # не видела чужой лайк. После коммита он виден — мэтч создаётся здесь (вставка идемпотентна).
+            compatibility = await self.profiles.compatibility(user_id, target)
+            match = await self.repo.add_match(user_id, target, compatibility)
+            await self.session.commit()
+        if match is None:
+            return LikeResult(matched=False, message=message)
+        cards = await self.profiles.cards([target], user_id)
+        return LikeResult(
+            matched=True,
+            message=message,
+            match=MatchOut(
+                id=match.id, user=cards.get(target), compatibility=match.compatibility, created_at=match.created_at
+            ),
+        )
+
+    async def incoming_super_likes(self, user_id: uuid.UUID) -> list[SuperLikeOut]:
+        likes = await self.repo.incoming_super_likes(user_id, self._skipped_after())
+        blocked = await self.repo.blocked_either_way(user_id)
+        likes = [like for like in likes if like.from_user not in blocked]
+        cards = await self.profiles.cards([like.from_user for like in likes], user_id)
+        return [
+            SuperLikeOut(from_user=cards[like.from_user], message=like.message, created_at=like.created_at)
+            for like in likes
+            if like.from_user in cards
+        ]
+
+    async def get_limits(self, user_id: uuid.UUID) -> Limits:
+        return Limits(
+            likes_limit=self.limits.limits[LIKE],
+            likes_left=await self.limits.left(LIKE, user_id),
+            super_likes_limit=self.limits.limits[SUPER],
+            super_likes_left=await self.limits.left(SUPER, user_id),
+            skip_hide_days=self.skip_hide_days,
+            super_like_default_message=self.default_super_message,
+        )
