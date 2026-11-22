@@ -75,6 +75,23 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  chat:
+    build:
+      context: .
+      dockerfile: services/Dockerfile
+      args:
+        SERVICE: chat
+    image: affinity/chat
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://chat_svc:${CHAT_DB_PASSWORD}@postgres:5432/${POSTGRES_DB}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
 volumes:
   pg_data:
   media:
