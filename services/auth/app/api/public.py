@@ -1,6 +1,9 @@
-from fastapi import APIRouter, Request, Response, status
+from urllib.parse import parse_qs, urlparse
 
-from app.deps import AuthServiceDep, CurrentUserDep
+from affinity_common.errors import Unauthorized
+from fastapi import APIRouter, Header, Request, Response, status
+
+from app.deps import AuthServiceDep, CurrentUserDep, guard
 from app.schemas.auth import (
     AccessToken,
     LoginRequest,
@@ -22,7 +25,7 @@ async def register(data: RegisterRequest, service: AuthServiceDep) -> RegisterRe
 
 @router.post("/login", response_model=TokenPair)
 async def login(data: LoginRequest, request: Request, service: AuthServiceDep) -> TokenPair:
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = request.headers.get("x-real-ip") or (request.client.host if request.client else "unknown")
     return await service.login(data, client_ip)
 
 
@@ -46,3 +49,20 @@ async def me(user: CurrentUserDep, service: AuthServiceDep) -> MeResponse:
 async def delete_me(user: CurrentUserDep, service: AuthServiceDep) -> Response:
     await service.delete_account(user.id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/verify", status_code=status.HTTP_204_NO_CONTENT, include_in_schema=False)
+async def verify(
+    authorization: str | None = Header(default=None),
+    x_original_uri: str | None = Header(default=None),
+) -> Response:
+    """Проверка JWT для nginx auth_request. Токен берётся из Authorization или ?token= (WebSocket)."""
+    token = None
+    if authorization and authorization.lower().startswith("bearer "):
+        token = authorization[7:]
+    elif x_original_uri:
+        token = (parse_qs(urlparse(x_original_uri).query).get("token") or [None])[0]
+    if not token:
+        raise Unauthorized()
+    user = await guard.authenticate(token)
+    return Response(status_code=status.HTTP_204_NO_CONTENT, headers={"X-User-Id": user.id})

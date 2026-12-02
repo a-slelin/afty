@@ -1,3 +1,4 @@
+# Единый образ для всех сервисов: docker build --build-arg SERVICE=auth -f services/Dockerfile .
 FROM python:3.11-slim
 
 ARG SERVICE
@@ -20,4 +21,5 @@ EXPOSE 8000
 HEALTHCHECK --interval=10s --timeout=3s --start-period=20s --retries=5 \
     CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"
 
-CMD ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000"]
+# Миграции при старте, затем приложение. Шлюз отдаёт сервис по /api/... — отсюда root-path.
+CMD ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --root-path /api --proxy-headers --forwarded-allow-ips='*'"]
