@@ -60,6 +60,16 @@ class MeResponse(BaseModel):
     created_at: datetime
 
 
+class UserAdminView(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    email: str
+    role: str
+    is_active: bool
+    created_at: datetime
+
+
 class InternalUser(BaseModel):
     id: uuid.UUID
     role: str

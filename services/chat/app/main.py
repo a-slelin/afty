@@ -3,7 +3,7 @@ import contextlib
 
 from affinity_common.app import create_service_app
 
-from app.api import internal, public
+from app.api import admin, internal, public
 from app.config import settings
 from app.deps import close_resources
 from app.ws import handler
@@ -39,6 +39,8 @@ def create_app():
         on_shutdown=on_shutdown,
     )
     app.include_router(public.router)
+    app.include_router(admin.router)
+    app.include_router(admin.debug_router)
     app.include_router(internal.router)
     app.include_router(handler.router)
     return app

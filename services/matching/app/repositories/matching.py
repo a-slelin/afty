@@ -130,3 +130,11 @@ class MatchingRepository:
 
     async def get_match(self, match_id: uuid.UUID) -> Match | None:
         return await self.session.get(Match, match_id)
+
+    async def delete_user(self, user_id: uuid.UUID) -> None:
+        await self.session.execute(delete(Like).where(or_(Like.from_user == user_id, Like.to_user == user_id)))
+        await self.session.execute(delete(Skip).where(or_(Skip.from_user == user_id, Skip.to_user == user_id)))
+        await self.session.execute(
+            delete(Block).where(or_(Block.blocker_id == user_id, Block.blocked_id == user_id))
+        )
+        await self.session.execute(delete(Match).where(or_(Match.user_a == user_id, Match.user_b == user_id)))

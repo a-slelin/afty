@@ -6,10 +6,18 @@ from affinity_common.validation import age_on
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.clients.matching import MatchingClient
 from app.config import Settings
 from app.models import CompatibilityAnswer, Photo, Preference, Profile
 from app.repositories.profiles import ProfileRepository
-from app.schemas.profile import Card, PhotoOut, Preferences, ProfileOut, ProfileUpdate, TestAnswers
+from app.schemas.profile import (
+    Card,
+    PhotoOut,
+    Preferences,
+    ProfileOut,
+    ProfileUpdate,
+    TestAnswers,
+)
 from app.services import questionnaire
 from app.services.storage import PhotoStorage
 
@@ -18,7 +26,8 @@ def card_key(user_id: uuid.UUID | str) -> str:
     return f"profile:card:{user_id}"
 
 
-
+# Поколение кэша кандидатов: растёт при любом изменении любой анкеты, поэтому новая, вернувшаяся
+# из скрытых или разбаненная анкета появляется в чужих лентах сразу, а не после истечения TTL.
 CANDIDATES_GENERATION_KEY = "profile:candidates:generation"
 
 
@@ -32,8 +41,7 @@ def test_key(user_id: uuid.UUID | str) -> str:
 
 
 def _is_visible(profile: Profile) -> bool:
-    return not profile.is_hidden and bool(profile.photos) and bool(profile.answers)
-
+    return not profile.is_hidden and not profile.is_banned and bool(profile.photos) and bool(profile.answers)
 
 
 def _to_card(profile: Profile) -> Card:
@@ -47,24 +55,34 @@ def _to_card(profile: Profile) -> Card:
         interests=[i.name for i in profile.interests],
         looking_for=list(profile.looking_for or []),
         photos=[p.url for p in profile.photos],
-        is_hidden=profile.is_hidden,
+        # для других пользователей забаненная анкета ведёт себя как скрытая
+        is_hidden=profile.is_hidden or profile.is_banned,
     )
 
 
 class ProfileService:
-    def __init__(self, session: AsyncSession, redis: Redis, settings: Settings, storage: PhotoStorage) -> None:
+    def __init__(
+        self,
+        session: AsyncSession,
+        redis: Redis,
+        settings: Settings,
+        storage: PhotoStorage,
+        matching: MatchingClient | None = None,
+    ) -> None:
+        self.matching = matching
         self.session = session
         self.redis = redis
         self.settings = settings
         self.storage = storage
         self.profiles = ProfileRepository(session)
 
+    # --- своя анкета ---
+
     async def _require(self, user_id: uuid.UUID) -> Profile:
         profile = await self.profiles.get_by_user(user_id)
         if profile is None:
             raise NotFound("Анкета ещё не заполнена")
         return profile
-
 
     def to_out(self, profile: Profile) -> ProfileOut:
         pref = profile.preference or Preference(min_age=18, max_age=100, gender="any", city=None)
@@ -91,10 +109,8 @@ class ProfileService:
             is_visible_in_feed=_is_visible(profile),
         )
 
-
     async def get_me(self, user_id: uuid.UUID) -> ProfileOut:
         return self.to_out(await self._require(user_id))
-
 
     async def upsert_me(self, user_id: uuid.UUID, data: ProfileUpdate) -> ProfileOut:
         profile = await self.profiles.get_by_user(user_id)
@@ -114,7 +130,6 @@ class ProfileService:
         await self.session.commit()
         await self._invalidate(user_id)
         return await self.get_me(user_id)
-
 
     async def add_photo(self, user_id: uuid.UUID, content: bytes) -> PhotoOut:
         profile = await self._require(user_id)
@@ -165,12 +180,22 @@ class ProfileService:
         await self._invalidate(user_id)
         return self.to_out(profile)
 
+    async def set_banned(self, user_id: uuid.UUID, banned: bool) -> None:
+        profile = await self.profiles.get_by_user(user_id)
+        if profile is None:
+            return
+        profile.is_banned = banned
+        await self.session.commit()
+        await self._invalidate(user_id)
+
     async def set_looking_for(self, user_id: uuid.UUID, looking_for: list[str]) -> ProfileOut:
         profile = await self._require(user_id)
         profile.looking_for = looking_for
         await self.session.commit()
         await self._invalidate(user_id)
         return self.to_out(profile)
+
+    # --- тест совместимости ---
 
     async def get_answers(self, user_id: uuid.UUID) -> TestAnswers:
         profile = await self._require(user_id)
@@ -221,6 +246,8 @@ class ProfileService:
             )
         return result
 
+    # --- карточки и лента ---
+
     async def cards(self, user_ids: list[uuid.UUID], viewer_id: uuid.UUID | None = None) -> list[Card]:
         """Карточки в порядке user_ids (кэш в Redis по id), с % совместимости относительно viewer_id."""
         if not user_ids:
@@ -242,6 +269,16 @@ class ProfileService:
             compat = await self.compatibility_with(viewer_id, [c.user_id for c in result])
             result = [c.model_copy(update={"compatibility": compat.get(c.user_id)}) for c in result]
         return result
+
+    async def card(self, user_id: uuid.UUID, viewer_id: uuid.UUID | None = None) -> Card:
+        found = await self.cards([user_id], viewer_id)
+        if not found or (found[0].is_hidden and viewer_id != user_id):
+            raise NotFound("Анкета не найдена")
+        # Заблокированные не видят друг друга и по прямой ссылке (ФТ-3.7)
+        if viewer_id is not None and viewer_id != user_id and self.matching is not None:
+            if await self.matching.is_blocked_between(viewer_id, user_id):
+                raise NotFound("Анкета не найдена")
+        return found[0]
 
     async def feed(self, user_id: uuid.UUID, exclude: list[uuid.UUID], limit: int) -> list[Card]:
         candidates = await self._candidates(user_id)
@@ -265,6 +302,19 @@ class ProfileService:
         ids = await self.profiles.candidate_user_ids(profile, preference, self.settings.max_candidates)
         await self.redis.set(key, json.dumps([str(u) for u in ids]), ex=self.settings.candidates_cache_ttl_seconds)
         return ids
+
+    # --- удаление ---
+
+    async def delete_user(self, user_id: uuid.UUID) -> None:
+        profile = await self.profiles.get_by_user(user_id)
+        if profile is not None:
+            urls = [p.url for p in profile.photos]
+            await self.profiles.delete(profile)
+            await self.session.commit()
+            for url in urls:
+                self.storage.delete(url)
+        await self.redis.delete(test_key(user_id))
+        await self._invalidate(user_id)
 
     async def _invalidate(self, user_id: uuid.UUID) -> None:
         await self.redis.delete(card_key(user_id))

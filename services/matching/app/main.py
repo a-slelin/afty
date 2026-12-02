@@ -1,6 +1,6 @@
 from affinity_common.app import create_service_app
 
-from app.api import internal, public
+from app.api import debug, internal, public
 from app.config import settings
 from app.deps import close_resources
 
@@ -21,6 +21,7 @@ def create_app():
         on_shutdown=close_resources,
     )
     app.include_router(public.router)
+    app.include_router(debug.router)
     app.include_router(internal.router)
     return app
 

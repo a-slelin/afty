@@ -1,10 +1,10 @@
 import uuid
 
 from affinity_common.errors import NotFound
-from fastapi import APIRouter
+from fastapi import APIRouter, Response, status
 
 from app.deps import InternalDep, ProfileServiceDep
-from app.schemas.profile import Card, CardsRequest, CompatibilityOut, FeedRequest
+from app.schemas.profile import BanUpdate, Card, CardsRequest, CompatibilityOut, FeedRequest
 
 router = APIRouter(prefix="/internal", tags=["internal"], dependencies=[InternalDep], include_in_schema=False)
 
@@ -31,3 +31,16 @@ async def feed(data: FeedRequest, service: ProfileServiceDep) -> list[Card]:
 async def compatibility(a: uuid.UUID, b: uuid.UUID, service: ProfileServiceDep) -> CompatibilityOut:
     result = await service.compatibility_with(a, [b])
     return CompatibilityOut(compatibility=result.get(b))
+
+
+@router.delete("/users/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_user(user_id: uuid.UUID, service: ProfileServiceDep) -> Response:
+    await service.delete_user(user_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.put("/users/{user_id}/ban", status_code=status.HTTP_204_NO_CONTENT)
+async def set_banned(user_id: uuid.UUID, data: BanUpdate, service: ProfileServiceDep) -> Response:
+    """Вызывается auth-service при блокировке/разблокировке администратором."""
+    await service.set_banned(user_id, data.banned)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

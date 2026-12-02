@@ -5,7 +5,7 @@ from typing import Annotated
 from affinity_common.db import Database
 from affinity_common.http import InternalClient
 from affinity_common.redis import make_redis
-from affinity_common.security import AuthGuard, CurrentUser
+from affinity_common.security import SCOPE_ADMIN, SCOPE_DEBUG, AuthGuard, CurrentUser
 from fastapi import Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -28,6 +28,8 @@ auth_http = _client(settings.auth_service_url, "auth")
 
 SessionDep = Annotated[AsyncSession, Depends(db.session)]
 CurrentUserDep = Annotated[CurrentUser, Depends(guard.current_user)]
+AdminDep = Annotated[CurrentUser, Depends(guard.require_scope(SCOPE_ADMIN))]
+DebugDep = Annotated[CurrentUser, Depends(guard.require_scope(SCOPE_DEBUG))]
 InternalDep = Depends(guard.internal)
 
 

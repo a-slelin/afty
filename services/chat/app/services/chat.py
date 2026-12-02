@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.clients.services import AuthClient, MatchInfo, MatchingClient, ProfileClient
 from app.config import Settings
 from app.models import Chat, Message, Report
-from app.models.chat import CHAT_ACTIVE
+from app.models.chat import CHAT_ACTIVE, REPORT_OPEN, REPORT_RESOLVED
 from app.repositories.chat import ChatRepository, ReportRepository
 from app.schemas.chat import ChatOut, MessageOut, PresenceOut, ReportOut
 from app.services.events import EventBus, typing_key
@@ -187,3 +187,31 @@ class ChatService:
         if count:
             logger.info("archived %s inactive chats", count)
         return count
+
+    async def list_reports(self, status: str | None, limit: int, offset: int) -> list[ReportOut]:
+        reports = await self.reports.list(status, limit, offset)
+        user_ids = list({r.reporter_id for r in reports} | {r.target_id for r in reports})
+        cards = await self.profiles.cards(user_ids)
+        result = []
+        for report in reports:
+            out = ReportOut.model_validate(report)
+            reporter, target = cards.get(report.reporter_id), cards.get(report.target_id)
+            out.reporter_name = reporter.display_name if reporter else None
+            out.target_name = target.display_name if target else None
+            result.append(out)
+        return result
+
+    async def resolve_report(self, report_id: uuid.UUID) -> ReportOut:
+        report = await self.reports.get(report_id)
+        if report is None:
+            raise NotFound("Жалоба не найдена")
+        report.status = REPORT_RESOLVED if report.status == REPORT_OPEN else report.status
+        await self.session.commit()
+        return ReportOut.model_validate(report)
+
+    async def delete_user(self, user_id: uuid.UUID) -> None:
+        matches = await self.matching.user_matches(user_id)
+        await self.chats.delete_by_matches([m.id for m in matches])
+        await self.chats.delete_messages_by_sender(user_id)
+        await self.reports.delete_for_user(user_id)
+        await self.session.commit()

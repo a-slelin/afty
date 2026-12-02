@@ -90,6 +90,10 @@ class Visibility(BaseModel):
     is_hidden: bool
 
 
+class BanUpdate(BaseModel):
+    banned: bool
+
+
 class LookingForUpdate(BaseModel):
     looking_for: list[LookingFor] = Field(max_length=8)
 

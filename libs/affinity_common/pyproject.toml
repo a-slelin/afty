@@ -19,4 +19,4 @@ dependencies = [
 ]
 
 [tool.setuptools]
-packages = ["affinity_common"]
+packages = ["affinity_common", "affinity_common.demo"]

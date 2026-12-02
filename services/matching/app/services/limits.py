@@ -37,3 +37,6 @@ class DailyLimits:
     async def left(self, kind: str, user_id: uuid.UUID) -> int:
         used = int(await self.redis.get(self._key(kind, user_id)) or 0)
         return max(self.limits[kind] - used, 0)
+
+    async def reset(self, user_id: uuid.UUID) -> None:
+        await self.redis.delete(*(self._key(kind, user_id) for kind in self.limits))

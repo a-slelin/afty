@@ -26,6 +26,8 @@ class Profile(Base):
     city: Mapped[str] = mapped_column(String(100), nullable=False)
     bio: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
     is_hidden: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    # Забанен администратором (не путать с is_hidden — это выбор самого пользователя)
+    is_banned: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     # «Что ищу»: ключи из LOOKING_FOR (отношения, дружба, прогулки…)
     looking_for: Mapped[list[str]] = mapped_column(
         ARRAY(String(32)), nullable=False, default=list, server_default="{}"

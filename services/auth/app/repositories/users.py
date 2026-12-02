@@ -1,6 +1,7 @@
 import uuid
+from datetime import datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import RefreshToken, User
@@ -21,6 +22,15 @@ class UserRepository:
         await self.session.flush()
         return user
 
+    async def delete(self, user: User) -> None:
+        await self.session.delete(user)
+
+    async def search(self, email: str | None, limit: int, offset: int) -> list[User]:
+        query = select(User).order_by(User.created_at.desc()).limit(limit).offset(offset)
+        if email:
+            query = query.where(User.email.ilike(f"%{email}%"))
+        return list(await self.session.scalars(query))
+
 
 class RefreshTokenRepository:
     def __init__(self, session: AsyncSession) -> None:
@@ -32,3 +42,15 @@ class RefreshTokenRepository:
 
     async def get(self, token_id: uuid.UUID) -> RefreshToken | None:
         return await self.session.get(RefreshToken, token_id)
+
+    async def active_ids_for_user(self, user_id: uuid.UUID, now: datetime) -> list[uuid.UUID]:
+        query = select(RefreshToken.id).where(
+            RefreshToken.user_id == user_id, RefreshToken.revoked.is_(False), RefreshToken.expires_at > now
+        )
+        return list(await self.session.scalars(query))
+
+    async def revoke_all_for_user(self, user_id: uuid.UUID) -> None:
+        await self.session.execute(update(RefreshToken).where(RefreshToken.user_id == user_id).values(revoked=True))
+
+    async def delete_expired(self, now: datetime) -> None:
+        await self.session.execute(delete(RefreshToken).where(RefreshToken.expires_at < now))

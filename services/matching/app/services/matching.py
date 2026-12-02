@@ -172,3 +172,8 @@ class MatchingService:
         if match is None:
             raise NotFound("Мэтч не найден")
         return match
+
+    async def delete_user(self, user_id: uuid.UUID) -> None:
+        await self.repo.delete_user(user_id)
+        await self.session.commit()
+        await self.limits.reset(user_id)

@@ -27,15 +27,20 @@ class ProfileRepository:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
 
-
     async def get_by_user(self, user_id: uuid.UUID) -> Profile | None:
         return await self.session.scalar(select(Profile).where(Profile.user_id == user_id).options(*_FULL))
 
+    async def list_by_users(self, user_ids: list[uuid.UUID]) -> list[Profile]:
+        if not user_ids:
+            return []
+        return list(await self.session.scalars(select(Profile).where(Profile.user_id.in_(user_ids)).options(*_FULL)))
 
     async def add(self, profile: Profile) -> None:
         self.session.add(profile)
         await self.session.flush()
 
+    async def delete(self, profile: Profile) -> None:
+        await self.session.delete(profile)
 
     async def get_or_create_interests(self, names: list[str]) -> list[Interest]:
         if not names:
@@ -52,11 +57,6 @@ class ProfileRepository:
     async def delete_photo(self, photo: Photo) -> None:
         await self.session.delete(photo)
 
-    async def list_by_users(self, user_ids: list[uuid.UUID]) -> list[Profile]:
-        if not user_ids:
-            return []
-        return list(await self.session.scalars(select(Profile).where(Profile.user_id.in_(user_ids)).options(*_FULL)))
-
     async def candidate_user_ids(self, profile: Profile, preference: Preference, limit: int) -> list[uuid.UUID]:
         """Анкеты под предпочтения пользователя: возраст, пол, город; только видимые и заполненные."""
         today = date.today()
@@ -69,6 +69,7 @@ class ProfileRepository:
             .where(
                 Profile.id != profile.id,
                 Profile.is_hidden.is_(False),
+                Profile.is_banned.is_(False),
                 Profile.birth_date <= born_before,
                 Profile.birth_date > born_after,
                 exists().where(Photo.profile_id == Profile.id),

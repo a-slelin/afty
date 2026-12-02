@@ -5,7 +5,15 @@ from fastapi import APIRouter, File, Response, UploadFile, status
 from app.config import settings
 from app.deps import CurrentUserDep, ProfileServiceDep
 from app.schemas.profile import (
-    LookingForUpdate, PhotoOut, Preferences, ProfileOut, ProfileUpdate, Question, TestAnswers, Visibility,
+    Card,
+    LookingForUpdate,
+    PhotoOut,
+    Preferences,
+    ProfileOut,
+    ProfileUpdate,
+    Question,
+    TestAnswers,
+    Visibility,
 )
 from app.services.questionnaire import QUESTIONS, SCALE
 
@@ -70,3 +78,9 @@ async def get_test(user: CurrentUserDep, service: ProfileServiceDep) -> TestAnsw
 @router.put("/me/test", response_model=TestAnswers)
 async def put_test(data: TestAnswers, user: CurrentUserDep, service: ProfileServiceDep) -> TestAnswers:
     return await service.save_answers(uuid.UUID(user.id), data)
+
+
+@router.get("/{user_id}", response_model=Card)
+async def get_profile(user_id: uuid.UUID, user: CurrentUserDep, service: ProfileServiceDep) -> Card:
+    """Публичная анкета с % совместимости с текущим пользователем."""
+    return await service.card(user_id, uuid.UUID(user.id))

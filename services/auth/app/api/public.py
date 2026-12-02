@@ -2,7 +2,13 @@ from fastapi import APIRouter, Request, Response, status
 
 from app.deps import AuthServiceDep, CurrentUserDep
 from app.schemas.auth import (
-    AccessToken, LoginRequest, MeResponse, RefreshRequest, RegisterRequest, RegisterResponse, TokenPair,
+    AccessToken,
+    LoginRequest,
+    MeResponse,
+    RefreshRequest,
+    RegisterRequest,
+    RegisterResponse,
+    TokenPair,
 )
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -34,3 +40,9 @@ async def logout(data: RefreshRequest, service: AuthServiceDep) -> Response:
 @router.get("/me", response_model=MeResponse)
 async def me(user: CurrentUserDep, service: AuthServiceDep) -> MeResponse:
     return MeResponse.model_validate((await service.get_user(user.id)))
+
+
+@router.delete("/me", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_me(user: CurrentUserDep, service: AuthServiceDep) -> Response:
+    await service.delete_account(user.id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
