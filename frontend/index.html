@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#7c5cff">
+  <meta name="description" content="Affinity — знакомства по анкетам, тесту совместимости и взаимным симпатиям. 18+">
+  <title>Affinity — знакомства</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="apple-touch-icon" href="/favicon.svg">
+  <link rel="stylesheet" href="/app/app.css">
+</head>
+<body>
+  <header class="topbar" id="topbar">
+    <a class="logo" href="#/feed" aria-label="Affinity — на главную">
+      <img src="/favicon.svg" alt="" width="32" height="32">
+      <span>Affinity</span>
+    </a>
+    <nav id="nav" class="nav" hidden aria-label="Основная навигация"></nav>
+    <div id="topbar-actions" class="topbar-actions" hidden></div>
+  </header>
+  <div id="toasts" class="toasts" role="status" aria-live="polite"></div>
+  <main id="app" tabindex="-1"></main>
+  <noscript><p style="padding:24px;text-align:center">Для работы Affinity включите JavaScript в браузере.</p></noscript>
+  <script type="module" src="/app/app.js"></script>
+  <script>
+    // Если приложение не запустилось (скрипты не загрузились или браузер слишком старый) — не оставляем пустой экран
+    window.addEventListener('load', function () {
+      setTimeout(function () {
+        if (window.__affinityStarted) return;
+        var box = document.createElement('div');
+        box.id = 'boot-error';
+        box.style.cssText = 'max-width:440px;margin:64px auto;padding:28px;border-radius:20px;background:#fff;border:1px solid #e6e1f4;text-align:center;font-family:system-ui,sans-serif';
+        var title = document.createElement('h2');
+        title.textContent = 'Не удалось загрузить приложение';
+        var text = document.createElement('p');
+        text.style.cssText = 'color:#6d6887;margin:10px 0 18px';
+        text.textContent = 'Проверьте подключение к интернету и обновите страницу. Если не помогло — обновите её с очисткой кэша (Ctrl+F5).';
+        var button = document.createElement('button');
+        button.textContent = 'Обновить страницу';
+        button.style.cssText = 'border:none;border-radius:14px;padding:12px 22px;background:#7c5cff;color:#fff;font:inherit;font-weight:600;cursor:pointer';
+        button.onclick = function () { location.reload(); };
+        box.append(title, text, button);
+        document.getElementById('app').replaceChildren(box);
+      }, 5000);
+    });
+  </script>
+</body>
+</html>
