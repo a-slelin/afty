@@ -57,3 +57,7 @@ class AuthClient:
 
     async def user_exists(self, user_id: uuid.UUID) -> bool:
         return await self._client.request("GET", f"/internal/users/{user_id}", allow_404=True) is not None
+
+    async def block_user(self, user_id: uuid.UUID, admin_id: str, duration: str) -> None:
+        await self._client.request("POST", f"/internal/users/{user_id}/block", json={"duration": duration},
+                                   params={"admin_id": admin_id})

@@ -79,8 +79,8 @@ class ReportRepository:
         await self.session.refresh(report)
         return report
 
-    async def get(self, report_id: uuid.UUID) -> Report | None:
-        return await self.session.get(Report, report_id)
+    async def lock(self, report_id: uuid.UUID) -> Report | None:
+        return await self.session.get(Report, report_id, with_for_update=True, populate_existing=True)
 
     async def list(self, status: str | None, limit: int, offset: int) -> list[Report]:
         query = select(Report).order_by(Report.created_at.desc()).limit(limit).offset(offset)

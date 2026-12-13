@@ -1,10 +1,12 @@
 import { get, post, session } from '../api.js';
-import { el, formatTime, icon } from '../dom.js';
+import { el, formatTime } from '../dom.js';
 import { busy, confirmDialog, dropdown, emptyState, toast, toastError } from '../ui.js';
 
 const STATUS_OPTIONS = [
   { value: 'open', label: 'Открытые' },
   { value: 'resolved', label: 'Рассмотренные' },
+  { value: 'rejected', label: 'Отклонённые' },
+  { value: 'blocked', label: 'С блокировкой' },
   { value: '', label: 'Все' },
 ];
 
@@ -28,6 +30,9 @@ export async function renderAdmin(app) {
   const reportsBox = el('div');
   const usersBox = el('div');
   let statusFilter = 'open';
+  let reportRequest = 0;
+  let userRequest = 0;
+  const pending = new Set();
 
   async function setActive(userId, active, label) {
     const duration = active ? null : durationPicker();
@@ -50,35 +55,63 @@ export async function renderAdmin(app) {
 
   const person = (name, id) => el('div', {}, el('b', {}, name || 'Без анкеты'), el('div', {}, shortId(id)));
 
+  function reportActions(report) {
+    if (report.status !== 'open') {
+      const labels = { rejected: 'Отклонена', blocked: 'Пользователь заблокирован', resolved: 'Рассмотрена' };
+      return el('span', { class: 'badge ok' }, labels[report.status] || report.status);
+    }
+    const actions = el('div', { class: 'cell-actions' });
+    const decide = async (block) => {
+      if (pending.has(report.id)) return;
+      pending.add(report.id);
+      for (const button of actions.children) button.disabled = true;
+      try {
+        const duration = block ? durationPicker() : null;
+        const ok = await confirmDialog({
+          title: block ? 'Заблокировать по жалобе?' : 'Отклонить жалобу?',
+          text: report.target_name || report.target_id, body: duration, danger: block,
+          confirmText: block ? 'Заблокировать' : 'Отклонить',
+        });
+        if (!ok) return;
+        const action = block ? `block?duration=${duration.value}` : 'reject';
+        await post(`/chat/admin/reports/${report.id}/${action}`);
+        toast(block ? 'Пользователь заблокирован' : 'Жалоба отклонена');
+        await Promise.all([drawReports(), block && drawUsers()]);
+      } catch (err) { toastError(err); }
+      finally {
+        pending.delete(report.id);
+        for (const button of actions.children) button.disabled = false;
+      }
+    };
+    actions.append(
+      el('button', { type: 'button', class: 'btn ghost small', testid: 'report-reject', onclick: () => decide(false) }, 'Отклонить'),
+      el('button', { type: 'button', class: 'btn danger small', testid: 'report-block', onclick: () => decide(true) }, 'Заблокировать'));
+    return actions;
+  }
+
   async function drawReports() {
+    const request = ++reportRequest;
     const reports = await get(`/chat/admin/reports${statusFilter ? `?status=${statusFilter}` : ''}`);
+    if (request !== reportRequest) return;
     reportsBox.replaceChildren(reports.length
       ? el('div', { class: 'table-wrap' }, el('table', { testid: 'reports-table' },
         el('thead', {}, el('tr', {}, el('th', {}, 'Дата'), el('th', {}, 'На кого'), el('th', {}, 'Кто'), el('th', {}, 'Причина'), el('th', {}, ''))),
         el('tbody', {}, reports.map((r) => {
-          const resolveBtn = el('button', { type: 'button', class: 'btn ghost small', testid: 'report-resolve' }, icon('check', { size: 16 }), 'Рассмотрено');
-          resolveBtn.addEventListener('click', () => busy(resolveBtn, async () => {
-            try {
-              await post(`/chat/admin/reports/${r.id}/resolve`);
-              toast('Жалоба отмечена как рассмотренная');
-              await drawReports();
-            } catch (err) { toastError(err); }
-          }));
           return el('tr', { testid: 'report-row' },
             el('td', { class: 'nowrap' }, formatTime(r.created_at)),
             el('td', {}, person(r.target_name, r.target_id)),
             el('td', {}, person(r.reporter_name, r.reporter_id)),
             el('td', {}, r.reason),
-            el('td', {}, el('div', { class: 'cell-actions' },
-              el('button', { type: 'button', class: 'btn danger small', testid: 'report-block', onclick: () => setActive(r.target_id, false, r.target_name || 'Пользователь') }, 'Заблокировать'),
-              r.status === 'open' ? resolveBtn : el('span', { class: 'badge ok' }, 'рассмотрено'))));
+            el('td', {}, reportActions(r)));
         }))))
       : el('p', { class: 'muted pad' }, 'Жалоб нет'));
   }
 
   const search = el('input', { type: 'search', placeholder: 'Поиск по email', 'aria-label': 'Поиск по email', testid: 'admin-search' });
   async function drawUsers() {
+    const request = ++userRequest;
     const users = await get(`/auth/admin/users?email=${encodeURIComponent(search.value.trim())}`);
+    if (request !== userRequest) return;
     usersBox.replaceChildren(users.length
       ? el('div', { class: 'table-wrap' }, el('table', { testid: 'users-table' },
         el('thead', {}, el('tr', {}, el('th', {}, 'Email'), el('th', {}, 'ID'), el('th', {}, 'Роль'), el('th', {}, 'Статус'), el('th', {}, ''))),
@@ -104,7 +137,7 @@ export async function renderAdmin(app) {
 
   const filter = dropdown({
     name: 'status', options: STATUS_OPTIONS, value: statusFilter, testid: 'reports-filter',
-    onChange: (value) => { statusFilter = value; drawReports().catch(toastError); },
+    onChange: (value) => { statusFilter = value; reportsBox.replaceChildren(); drawReports().catch(toastError); },
   });
 
   app.replaceChildren(el('div', { class: 'page wide' },

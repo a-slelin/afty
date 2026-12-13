@@ -202,10 +202,23 @@ class ChatService:
         return result
 
     async def resolve_report(self, report_id: uuid.UUID) -> ReportOut:
-        report = await self.reports.get(report_id)
+        return await self.decide_report(report_id, REPORT_RESOLVED)
+
+    async def decide_report(
+        self, report_id: uuid.UUID, decision: str, admin_id: str | None = None, duration: str | None = None
+    ) -> ReportOut:
+        report = await self.reports.lock(report_id)
         if report is None:
             raise NotFound("Жалоба не найдена")
-        report.status = REPORT_RESOLVED if report.status == REPORT_OPEN else report.status
+        if report.status != REPORT_OPEN:
+            if report.status != decision:
+                raise Conflict("По жалобе уже принято решение")
+            return ReportOut.model_validate(report)
+        if decision == "blocked":
+            if not admin_id or not duration:
+                raise BadRequest("Для блокировки нужны администратор и срок")
+            await self.auth.block_user(report.target_id, admin_id, duration)
+        report.status = decision
         await self.session.commit()
         return ReportOut.model_validate(report)
 
