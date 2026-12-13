@@ -138,13 +138,13 @@ async function profileForm(profile) {
   bio.area.dataset.testid = 'profile-bio';
 
   const fields = {
-    display_name: field('Имя', el('input', { name: 'display_name', maxlength: 50, value: p.display_name || '', autocomplete: 'given-name', testid: 'profile-name-input' })),
-    birth_date: field('Дата рождения', birthDate),
-    gender: field('Пол', dropdown({
+    display_name: field('Имя *', el('input', { name: 'display_name', maxlength: 50, value: p.display_name || '', autocomplete: 'given-name', testid: 'profile-name-input' })),
+    birth_date: field('Дата рождения *', birthDate),
+    gender: field('Пол *', dropdown({
       name: 'gender', value: GENDERS[p.gender] ? p.gender : '', placeholder: 'Выберите пол', testid: 'profile-gender',
       options: Object.entries(GENDERS).map(([value, label]) => ({ value, label })),
     })),
-    city: field('Город', await cityDropdown('city', p.city || '', { testid: 'profile-city' })),
+    city: field('Город *', await cityDropdown('city', p.city || '', { testid: 'profile-city' })),
     bio: field('О себе', bio),
     interests: field('Интересы', interests, { hint: 'До 10 интересов. Нажмите Enter или запятую, чтобы добавить.' }),
   };

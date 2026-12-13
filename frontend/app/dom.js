@@ -141,12 +141,11 @@ function isoFromParts(dd, mm, yyyy) {
   return `${yyyy}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
 }
 
-function ageFromIso(iso) {
-  const [y, m, d] = iso.split('-').map(Number);
-  const now = new Date();
-  let age = now.getFullYear() - y;
-  if (now.getMonth() + 1 < m || (now.getMonth() + 1 === m && now.getDate() < d)) age -= 1;
-  return age;
+function yearsAgoIso(today, years) {
+  const year = today.getFullYear() - years;
+  const month = today.getMonth() + 1;
+  const lastDay = new Date(year, month, 0).getDate();
+  return isoFromParts(Math.min(today.getDate(), lastDay), month, String(year));
 }
 
 export function dateField(name, iso = '') {
@@ -205,10 +204,10 @@ export function dateField(name, iso = '') {
     sync();
     if (!day.value && !month.value && !year.value) return 'Укажите дату рождения';
     if (!hidden.value) return 'Некорректная дата рождения';
-    const age = ageFromIso(hidden.value);
-    if (age < 0) return 'Дата рождения не может быть в будущем';
-    if (age > 120) return 'Некорректная дата рождения';
-    if (age < 18) return 'Сервис доступен только с 18 лет';
+    const today = new Date();
+    if (hidden.value > yearsAgoIso(today, 0)) return 'Дата рождения не может быть в будущем';
+    if (hidden.value > yearsAgoIso(today, 18)) return 'Сервис доступен только с 18 лет';
+    if (hidden.value < yearsAgoIso(today, 100)) return 'Возраст не может превышать 100 лет';
     return '';
   };
   return wrap;

@@ -57,7 +57,7 @@ export async function renderAuth(app) {
   const birthDate = dateField('birth_date');
   const regEmail = field('Email', el('input', { name: 'email', type: 'email', autocomplete: 'email', inputmode: 'email', placeholder: 'name@mail.ru', testid: 'reg-email' }));
   const regPassword = field('Пароль', passwordInput('password', 'new-password', 'reg-password'), { hint: 'От 8 до 64 символов' });
-  const regBirth = field('Дата рождения', birthDate, { hint: 'Сервис только для совершеннолетних (18+)' });
+  const regBirth = field('Дата рождения', birthDate, { hint: 'Возраст от 18 до 100 лет включительно' });
   const consent = el('input', { name: 'consent', type: 'checkbox', testid: 'reg-consent' });
   const regConsent = field('', el('label', { class: 'check' }, consent, el('span', {}, 'Я даю согласие на обработку персональных данных')));
   const regBtn = el('button', { type: 'submit', class: 'btn block', testid: 'reg-submit' }, 'Создать аккаунт');

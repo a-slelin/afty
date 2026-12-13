@@ -1,6 +1,7 @@
 import uuid
 from datetime import date
 
+from affinity_common.validation import years_ago
 from sqlalchemy import exists, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -14,13 +15,6 @@ _FULL = (
     selectinload(Profile.preference),
     selectinload(Profile.answers),
 )
-
-
-def _years_ago(today: date, years: int) -> date:
-    try:
-        return today.replace(year=today.year - years)
-    except ValueError:  # 29 февраля
-        return today.replace(year=today.year - years, day=28)
 
 
 class ProfileRepository:
@@ -61,8 +55,8 @@ class ProfileRepository:
         """Анкеты под предпочтения пользователя: возраст, пол, город; только видимые и заполненные."""
         today = date.today()
         # возраст в [min_age, max_age] <=> birth_date в (today - (max+1) лет, today - min лет]
-        born_before = _years_ago(today, preference.min_age)
-        born_after = _years_ago(today, preference.max_age + 1)
+        born_before = years_ago(today, preference.min_age)
+        born_after = years_ago(today, preference.max_age + 1)
 
         query = (
             select(Profile.user_id)

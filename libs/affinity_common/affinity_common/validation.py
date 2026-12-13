@@ -1,6 +1,14 @@
 from datetime import date
 
 MIN_AGE = 18
+MAX_AGE = 100
+
+
+def years_ago(today: date, years: int) -> date:
+    try:
+        return today.replace(year=today.year - years)
+    except ValueError:  # 29 февраля в невисокосном году
+        return today.replace(year=today.year - years, day=28)
 
 
 def age_on(birth_date: date, today: date | None = None) -> int:
@@ -9,11 +17,12 @@ def age_on(birth_date: date, today: date | None = None) -> int:
 
 
 def ensure_adult(birth_date: date) -> date:
-    """Валидатор для pydantic: отказ, если возраст меньше 18."""
-    if birth_date > date.today():
+    """Допустимы даты от 100 до 18 лет назад включительно."""
+    today = date.today()
+    if birth_date > today:
         raise ValueError("Дата рождения не может быть в будущем")
-    if age_on(birth_date) < MIN_AGE:
+    if birth_date > years_ago(today, MIN_AGE):
         raise ValueError("Сервис доступен только с 18 лет")
-    if age_on(birth_date) > 120:
-        raise ValueError("Некорректная дата рождения")
+    if birth_date < years_ago(today, MAX_AGE):
+        raise ValueError("Возраст не может превышать 100 лет")
     return birth_date
