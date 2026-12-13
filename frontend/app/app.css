@@ -365,6 +365,14 @@ fieldset.question:first-of-type { padding-top: 0; }
 .scale-option input:focus-visible + span { outline: 3px solid rgba(124, 92, 255, .45); outline-offset: 2px; }
 
 /* --- Таблицы (админ) --- */
+.page.admin-page { max-width: 1440px; }
+.user-id { font-family: monospace; overflow-wrap: anywhere; }
+.admin-page .user-id { display: inline-block; min-width: 20ch; }
+.msg-author { display: block; color: inherit; font-size: 12px; font-weight: 600; overflow-wrap: anywhere; }
+.chat-header .grow, .list-item .grow { overflow-wrap: anywhere; }
+.admin-page .cell-actions { min-width: 148px; }
+.admin-page td:first-child { min-width: 12ch; }
+.admin-page td:nth-child(4) { min-width: 16ch; }
 .table-wrap { overflow-x: auto; margin: 0 -6px; }
 table { width: 100%; border-collapse: collapse; font-size: 14px; }
 th { text-align: left; padding: 8px 10px; font-size: 12.5px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); border-bottom: 1px solid var(--line); white-space: nowrap; }
@@ -481,12 +489,20 @@ dialog.viewer button:hover { background: rgba(255, 255, 255, .3); }
   .item-actions .btn { flex: 1; }
   .match-grid { grid-template-columns: repeat(2, 1fr); gap: 12px; }
   .chat-page { padding: 8px 8px 0; }
+  .card.chat { padding: 0; }
+  .chat-header { gap: 4px; padding: 8px; }
+  .chat-header .muted { font-size: 13px; }
+  .chat-header .name-link { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .chat { height: calc(100dvh - var(--topbar-h) - var(--tabbar-h) - 16px); border-radius: 18px; }
   .modal-actions { flex-direction: column-reverse; }
   dialog.modal { padding: 22px 18px; border-radius: 22px; }
   .head-control { width: 100%; }
   .status-card .btn { width: 100%; }
   .gallery { max-height: 56vh; }
+}
+@media (max-width: 440px) {
+  .chat-header .avatar { display: none; }
+  .chat-header .icon-btn { width: 36px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }

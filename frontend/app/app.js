@@ -4,9 +4,9 @@ import { el, icon } from './dom.js';
 import { connectSocket, disconnectSocket } from './socket.js';
 import { emptyState, loader } from './ui.js';
 import { logoutDialog } from './views/actions.js';
-import { renderAdmin, renderSupportInbox } from './views/admin.js';
+import { renderAdmin, renderAdminUser, renderSupportInbox } from './views/admin.js';
 import { renderAuth } from './views/auth.js';
-import { renderChat, renderChats, renderSupport } from './views/chat.js';
+import { renderChat, renderChats, renderReviewChat, renderSupport } from './views/chat.js';
 import { renderFeed } from './views/feed.js';
 import { renderMatches } from './views/matches.js';
 import { renderProfile } from './views/profile.js';
@@ -21,6 +21,8 @@ const routes = [
   { pattern: /^\/support$/, view: renderSupport, title: 'Чат поддержки' },
   { pattern: /^\/admin\/support$/, view: renderSupportInbox, title: 'Чат поддержки' },
   { pattern: /^\/admin\/support\/([0-9a-f-]+)$/, view: renderSupport, title: 'Чат поддержки' },
+  { pattern: /^\/admin\/users\/([0-9a-f-]+)$/, view: renderAdminUser, title: 'Профиль пользователя' },
+  { pattern: /^\/admin\/users\/([0-9a-f-]+)\/chats\/([0-9a-f-]+)$/, view: renderReviewChat, title: 'История диалога' },
   { pattern: /^\/admin$/, view: renderAdmin, title: 'Администрирование' },
 ];
 

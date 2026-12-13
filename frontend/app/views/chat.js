@@ -85,14 +85,21 @@ export async function renderSupport(app, owner) {
   const base = admin ? `/chat/admin/support/${owner}` : '/chat/support';
   const history = await get(`${base}/messages?limit=${PAGE}`);
   const header = [icon('message'), el('div', { class: 'grow' }, el('b', {}, 'Чат поддержки'),
-    admin ? el('div', {}, el('code', {}, owner)) : null)];
+    admin ? el('div', {}, el('a', { class: 'user-id', href: `#/admin/users/${owner}` }, owner)) : null)];
   return conversation(app, { base, history, header, supportOwner: owner || session.user.id,
     back: admin ? '#/admin/support' : '#/chats', partnerName: admin ? 'Пользователь' : 'Поддержка' });
 }
 
-function conversation(app, { chatId, base, history, header, back, partnerName, supportOwner, archived = false }) {
-  const me = session.user.id;
-  const ordinary = !supportOwner;
+export async function renderReviewChat(app, owner, chatId) {
+  const base = `/chat/admin/users/${owner}/chats/${chatId}`;
+  const history = await get(`${base}/messages?limit=${PAGE}`);
+  const header = [el('div', { class: 'grow' }, el('b', {}, 'История диалога'), el('div', { class: 'muted' }, 'Только просмотр'))];
+  return conversation(app, { chatId, base, history, header, back: `#/admin/users/${owner}`, reviewOwner: owner });
+}
+
+function conversation(app, { chatId, base, history, header, back, partnerName, supportOwner, reviewOwner, archived = false }) {
+  const me = reviewOwner || session.user.id;
+  const ordinary = !supportOwner && !reviewOwner;
   const error = errorBox();
   const seen = new Set();
   let oldest = history.length ? history[0].sent_at : null;
@@ -107,6 +114,8 @@ function conversation(app, { chatId, base, history, header, back, partnerName, s
   const mine = (m) => supportOwner && me !== supportOwner ? m.sender_id !== supportOwner : m.sender_id === me;
 
   const bubble = (m) => el('div', { class: `msg ${mine(m) ? 'mine' : ''}`, testid: 'msg' },
+    reviewOwner ? el('a', { class: 'msg-author', href: `#/admin/users/${m.sender_id}` },
+      m.sender_id === reviewOwner ? 'Пользователь' : 'Собеседник', ' · ', m.sender_id) : null,
     m.text, el('time', {}, formatClock(m.sent_at)));
   const dayMark = (iso) => el('div', { class: 'day-mark' }, formatDay(iso));
   const dayKey = (iso) => new Date(iso).toDateString();
@@ -158,8 +167,8 @@ function conversation(app, { chatId, base, history, header, back, partnerName, s
   history.forEach(addMessage);
   if (!history.length) {
     messages.append(emptyState({
-      iconName: 'message', title: archived ? 'Сообщений пока нет' : 'Начните разговор',
-      text: archived ? 'В этом чате не было сообщений.' : supportOwner ? 'Здесь можно написать сообщение.' : `Напишите ${partnerName} первым — например, про общий интерес из анкеты.`,
+      iconName: 'message', title: reviewOwner || archived ? 'Сообщений пока нет' : 'Начните разговор',
+      text: reviewOwner || archived ? 'В этом чате не было сообщений.' : supportOwner ? 'Здесь можно написать сообщение.' : `Напишите ${partnerName} первым — например, про общий интерес из анкеты.`,
     }));
   }
 
@@ -176,7 +185,7 @@ function conversation(app, { chatId, base, history, header, back, partnerName, s
 
   async function sendMessage() {
     const text = input.value.trim();
-    if (!text || archived) return;
+    if (!text || archived || reviewOwner) return;
     error.show();
     input.value = '';
     grow();
@@ -229,7 +238,7 @@ function conversation(app, { chatId, base, history, header, back, partnerName, s
   }
 
   let typingTimer;
-  const unsubscribe = onChatEvent((event) => {
+  const unsubscribe = reviewOwner ? null : onChatEvent((event) => {
     if (event.type === 'connected') { syncHistory(); return; }
     if (supportOwner) {
       if (event.type === 'support' && event.user_id === supportOwner) syncHistory();
@@ -255,8 +264,9 @@ function conversation(app, { chatId, base, history, header, back, partnerName, s
       ? el('div', { class: 'banner', testid: 'archived-banner' }, icon('archive', { size: 16 }),
         'Чат перенесён в архив из-за долгой неактивности. Историю можно читать, писать — нельзя.')
       : null,
-    messages, typing, composer, error)));
+    messages, reviewOwner ? null : [typing, composer], error)));
   messages.scrollTop = messages.scrollHeight;
+  if (reviewOwner) return;
   if (!archived) input.focus();
   syncHistory();
   const fallback = setInterval(syncHistory, 15000);
@@ -264,7 +274,7 @@ function conversation(app, { chatId, base, history, header, back, partnerName, s
   return () => {
     closed = true;
     clearInterval(fallback);
-    unsubscribe();
+    unsubscribe?.();
     clearTimeout(typingTimer);
   };
 }

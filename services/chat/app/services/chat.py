@@ -15,7 +15,7 @@ from app.config import Settings
 from app.models import Chat, Message, Report
 from app.models.chat import CHAT_ACTIVE, REPORT_OPEN, REPORT_RESOLVED
 from app.repositories.chat import ChatRepository, ReportRepository
-from app.schemas.chat import ChatOut, MessageOut, PresenceOut, ReportOut, SupportThread
+from app.schemas.chat import Card, ChatOut, MessageOut, PresenceOut, ReportOut, SupportThread
 from app.services.events import EventBus, typing_key
 
 
@@ -57,12 +57,20 @@ class ChatService:
     def _status(self, ts: int | None) -> str:
         return presence.status_from_timestamp(ts, self.settings.app_timezone)
 
+    async def admin_profile(self, user_id: uuid.UUID) -> Card | None:
+        return (await self.profiles.cards([user_id])).get(user_id)
+
     async def list_chats(self, user_id: uuid.UUID, *, include_cleared: bool = False) -> list[ChatOut]:
         matches = await self.matching.user_matches(user_id)
         if not matches:
             return []
-        chats = await self.chats.get_or_create_for_matches([m.id for m in matches])
-        await self.session.commit()
+        match_ids = [m.id for m in matches]
+        if include_cleared:
+            # Просмотр администратором не создаёт диалоги для новых мэтчей.
+            chats = await self.chats.for_matches(match_ids)
+        else:
+            chats = await self.chats.get_or_create_for_matches(match_ids)
+            await self.session.commit()
         by_match = {m.id: m for m in matches}
         if not include_cleared:
             cutoffs = await self.chats.cutoffs(user_id, [c.id for c in chats])

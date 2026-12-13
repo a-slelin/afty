@@ -1,5 +1,6 @@
 import { get, post, session } from '../api.js';
-import { el, formatTime } from '../dom.js';
+import { el, formatTime, icon } from '../dom.js';
+import { profileCard } from './cards.js';
 import { onChatEvent } from '../socket.js';
 import { busy, confirmDialog, dropdown, emptyState, toast, toastError } from '../ui.js';
 
@@ -11,7 +12,7 @@ const STATUS_OPTIONS = [
   { value: '', label: 'Все' },
 ];
 
-const shortId = (id) => el('code', { title: id }, `${id.slice(0, 8)}…`);
+const userLink = (id) => el('a', { class: 'user-id', href: `#/admin/users/${id}` }, id);
 
 function durationPicker() {
   return dropdown({
@@ -54,7 +55,7 @@ export async function renderAdmin(app) {
     } catch (err) { toastError(err); }
   }
 
-  const person = (name, id) => el('div', {}, el('b', {}, name || 'Без анкеты'), el('div', {}, shortId(id)));
+  const person = (name, id) => el('div', {}, el('b', {}, name || 'Без анкеты'), el('div', {}, userLink(id)));
 
   function reportActions(report) {
     if (report.status !== 'open') {
@@ -118,7 +119,7 @@ export async function renderAdmin(app) {
         el('thead', {}, el('tr', {}, el('th', {}, 'Email'), el('th', {}, 'ID'), el('th', {}, 'Роль'), el('th', {}, 'Статус'), el('th', {}, ''))),
         el('tbody', {}, users.map((u) => el('tr', { testid: 'user-row' },
           el('td', {}, u.email),
-          el('td', {}, shortId(u.id)),
+          el('td', {}, userLink(u.id)),
           el('td', {}, u.role === 'admin' ? 'администратор' : 'пользователь'),
           el('td', {}, u.is_active ? el('span', { class: 'badge ok' }, 'активен')
             : el('span', { class: 'badge warn' }, u.blocked_until
@@ -141,12 +142,29 @@ export async function renderAdmin(app) {
     onChange: (value) => { statusFilter = value; reportsBox.replaceChildren(); drawReports().catch(toastError); },
   });
 
-  app.replaceChildren(el('div', { class: 'page wide' },
+  app.replaceChildren(el('div', { class: 'page wide admin-page' },
     el('div', { class: 'page-head' }, el('h1', {}, 'Администрирование')),
     el('section', { class: 'card' }, el('div', { class: 'card-head' }, el('h2', {}, 'Жалобы'), el('div', { class: 'head-control' }, filter)), reportsBox),
     el('section', { class: 'card' }, el('div', { class: 'card-head' }, el('h2', {}, 'Пользователи'), el('div', { class: 'head-control' }, search)), usersBox)));
   await Promise.all([drawReports(), drawUsers()]);
   return () => clearTimeout(searchTimer);
+}
+
+export async function renderAdminUser(app, owner) {
+  const base = `/chat/admin/users/${owner}`;
+  const [profile, chats] = await Promise.all([get(`${base}/profile`), get(`${base}/chats`)]);
+  const list = chats.map((c) => el('a', { class: 'list-item', href: `#/admin/users/${owner}/chats/${c.id}` },
+    el('div', { class: 'grow' }, el('b', {}, c.partner?.display_name || c.partner_id),
+      el('div', { class: 'muted ellipsis' }, c.last_message?.text || 'Сообщений пока нет')),
+    icon('chevronRight')));
+  app.replaceChildren(el('div', { class: 'page' },
+    el('a', { href: '#/admin' }, '← Администрирование'),
+    el('div', { class: 'page-head' }, el('h1', {}, 'Профиль пользователя')),
+    el('section', { class: 'card' }, el('p', { class: 'user-id' }, owner),
+      profile ? profileCard(profile) : el('p', { class: 'muted' }, 'Анкета пока не заполнена')),
+    el('section', { class: 'card' }, el('div', { class: 'card-head' }, el('h2', {}, 'Диалоги'),
+      el('a', { class: 'btn ghost', href: `#/admin/support/${owner}` }, 'Написать пользователю')),
+      list.length ? el('div', { class: 'list' }, list) : el('p', { class: 'muted' }, 'Личных диалогов пока нет'))));
 }
 
 export async function renderSupportInbox(app) {
@@ -159,7 +177,7 @@ export async function renderSupportInbox(app) {
     const threads = await get(`/chat/admin/support?limit=${pageSize + 1}&offset=${offset}`);
     if (current !== revision) return;
     const rows = threads.slice(0, pageSize).map((t) => el('div', { class: 'list-item' },
-      el('div', { class: 'grow' }, el('b', {}, t.display_name || 'Без анкеты'), el('div', {}, el('code', {}, t.user_id)),
+      el('div', { class: 'grow' }, el('b', {}, t.display_name || 'Без анкеты'), el('div', {}, userLink(t.user_id)),
         el('div', { class: 'muted ellipsis' }, t.last_message?.text)),
       el('a', { class: 'btn ghost small', href: `#/admin/support/${t.user_id}` }, 'Открыть чат')));
     const page = offset;

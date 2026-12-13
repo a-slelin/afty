@@ -5,7 +5,7 @@ from typing import Literal
 from fastapi import APIRouter, Query
 
 from app.deps import AdminDep, ChatServiceDep, DebugDep
-from app.schemas.chat import ArchiveResult, MessageOut, ReportOut, SendMessage, SupportThread
+from app.schemas.chat import ArchiveResult, Card, ChatOut, MessageOut, ReportOut, SendMessage, SupportThread
 
 router = APIRouter(prefix="/chat/admin", tags=["admin"])
 
@@ -35,6 +35,22 @@ async def reject_report(report_id: uuid.UUID, _: AdminDep, service: ChatServiceD
 async def block_report(report_id: uuid.UUID, duration: Literal["day", "week", "permanent"],
                        admin: AdminDep, service: ChatServiceDep) -> ReportOut:
     return await service.decide_report(report_id, "blocked", admin.id, duration)
+
+
+@router.get("/users/{user_id}/profile")
+async def profile(user_id: uuid.UUID, _: AdminDep, service: ChatServiceDep) -> Card | None:
+    return await service.admin_profile(user_id)
+
+
+@router.get("/users/{user_id}/chats")
+async def chats(user_id: uuid.UUID, _: AdminDep, service: ChatServiceDep) -> list[ChatOut]:
+    return await service.list_chats(user_id, include_cleared=True)
+
+
+@router.get("/users/{user_id}/chats/{chat_id}/messages")
+async def messages(user_id: uuid.UUID, chat_id: uuid.UUID, _: AdminDep, service: ChatServiceDep,
+                   before: datetime | None = None, limit: int = Query(50, ge=1, le=200)) -> list[MessageOut]:
+    return await service.history(user_id, chat_id, before, limit, include_cleared=True)
 
 
 @router.get("/support")

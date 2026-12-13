@@ -56,6 +56,9 @@ class ChatRepository:
             .values([{"id": uuid.uuid4(), "match_id": m} for m in match_ids])
             .on_conflict_do_nothing(index_elements=["match_id"])
         )
+        return await self.for_matches(match_ids)
+
+    async def for_matches(self, match_ids: list[uuid.UUID]) -> list[Chat]:
         return list(await self.session.scalars(select(Chat).where(Chat.match_id.in_(match_ids))))
 
     async def add_message(self, message: Message) -> None:
