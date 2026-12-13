@@ -2,6 +2,7 @@ import json
 import uuid
 
 from affinity_common.errors import BadRequest, Conflict, NotFound
+from affinity_common.interests import INTERESTS
 from affinity_common.validation import age_on
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -118,6 +119,10 @@ class ProfileService:
         if profile is None:
             profile = Profile(user_id=user_id, photos=[], interests=[], answers=[])
             profile.preference = Preference(min_age=18, max_age=100, gender="any", city=None)
+        # Метки вне каталога можно сохранить только в той анкете, где они уже были.
+        existing = {interest.name for interest in profile.interests}
+        if any(name not in INTERESTS and name not in existing for name in data.interests):
+            raise BadRequest("Выберите интерес из предложенного списка")
         profile.display_name = data.display_name
         profile.birth_date = data.birth_date
         profile.gender = data.gender

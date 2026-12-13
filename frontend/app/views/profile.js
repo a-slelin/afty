@@ -12,7 +12,6 @@ import { avatar, openProfileModal, profileCard as publicCard } from './cards.js'
 
 const MAX_PHOTOS = 3;
 const MAX_INTERESTS = 10;
-const INTEREST_MAX_LENGTH = 30;
 
 export async function renderProfile(app) {
   let profile = null;
@@ -21,17 +20,18 @@ export async function renderProfile(app) {
   } catch (err) {
     if (!(err instanceof ApiError && err.status === 404)) throw err;
   }
-  const [questions, answers, blocks, account] = await Promise.all([
+  const [questions, answers, blocks, account, catalog] = await Promise.all([
     get('/profiles/test/questions'),
     profile ? get('/profiles/me/test').then((r) => r.answers) : [],
     get('/matching/blocks').catch(() => []),
     get('/auth/me').catch(() => null),
+    get('/profiles/interests'),
   ]);
 
   const root = el('div', { class: 'page profile-page' },
     el('div', { class: 'page-head' }, el('h1', {}, 'Анкета')),
     statusCard(profile),
-    await profileForm(profile));
+    await profileForm(profile, catalog));
   if (profile) {
     root.append(
       lookingForCard(profile),
@@ -89,51 +89,40 @@ function openPreview(profile) {
   });
 }
 
-// Интересы: ввод тегами (Enter или запятая добавляют тег)
-function tagsInput(initial, testid) {
-  const values = [...initial];
-  const input = el('input', { type: 'text', maxlength: INTEREST_MAX_LENGTH, placeholder: 'Например: кино', 'aria-label': 'Новый интерес', testid });
-  const box = el('div', { class: 'tags-input' });
-  const paint = () => {
-    box.replaceChildren(
-      ...values.map((value, i) => el('span', { class: 'tag removable' }, value,
-        el('button', { type: 'button', 'aria-label': `Убрать «${value}»`, onclick: () => { values.splice(i, 1); paint(); input.focus(); } }, icon('x', { size: 12 })))),
-      input);
-    input.placeholder = values.length >= MAX_INTERESTS ? 'Максимум 10 интересов' : (values.length ? 'Ещё интерес' : 'Например: кино');
-    input.disabled = values.length >= MAX_INTERESTS;
-  };
-  const commit = () => {
-    for (const raw of input.value.split(',')) {
-      const tag = raw.trim().toLowerCase();
-      if (tag && !values.includes(tag) && values.length < MAX_INTERESTS) values.push(tag);
-    }
-    input.value = '';
-    paint();
-  };
-  input.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' || e.key === ',') {
-      e.preventDefault();
-      if (input.value.trim()) { commit(); input.focus(); }
-    } else if (e.key === 'Backspace' && !input.value && values.length) {
-      values.pop();
-      paint();
-      input.focus();
-    }
-  });
-  input.addEventListener('blur', () => { if (input.value.trim()) commit(); });
-  box.addEventListener('click', (e) => { if (e.target === box) input.focus(); });
-  paint();
-  box.getValues = () => { if (input.value.trim()) commit(); return [...values]; };
+function interestPicker(initial, catalog) {
+  const selected = new Set(initial);
+  const box = el('div', { class: 'interest-picker' });
+
+  function render(restoreFocus = false) {
+    const tags = [...selected].map((tag) => el('span', { class: 'tag removable' }, tag,
+      el('button', {
+        type: 'button', 'aria-label': `Убрать «${tag}»`,
+        onclick: () => { selected.delete(tag); render(true); },
+      }, icon('x', { size: 12 }))));
+    const picker = selected.size < MAX_INTERESTS ? dropdown({
+      name: 'interest', testid: 'interest-input', searchable: true,
+      placeholder: 'Добавить интерес', searchPlaceholder: 'Поиск по интересам',
+      options: catalog.filter((tag) => !selected.has(tag)).map((tag) => ({ value: tag, label: tag })),
+      onChange: (tag) => { selected.add(tag); render(true); },
+    }) : null;
+    box.replaceChildren();
+    if (tags.length) box.append(el('div', { class: 'tags' }, tags));
+    box.append(picker || el('span', { class: 'muted' }, 'Чтобы добавить другой интерес, уберите один из выбранных.'));
+    if (restoreFocus) (picker?.trigger || tags.at(-1).querySelector('button')).focus();
+  }
+
+  render();
+  box.getValues = () => [...selected];
   return box;
 }
 
-async function profileForm(profile) {
+async function profileForm(profile, catalog) {
   const p = profile || {};
   const error = errorBox();
   let pendingBirthDate = '';
   try { pendingBirthDate = sessionStorage.getItem('pending_birth_date') || ''; } catch { /* хранилище недоступно */ }
   const birthDate = dateField('birth_date', p.birth_date || pendingBirthDate);
-  const interests = tagsInput(p.interests || [], 'interest-input');
+  const interests = interestPicker(p.interests || [], catalog);
   const bio = textareaWithCounter('bio', p.bio, 500, { placeholder: 'Чем увлекаетесь, что цените в людях, как любите проводить время' });
   bio.area.dataset.testid = 'profile-bio';
 
@@ -146,7 +135,7 @@ async function profileForm(profile) {
     })),
     city: field('Город *', await cityDropdown('city', p.city || '', { testid: 'profile-city' })),
     bio: field('О себе', bio),
-    interests: field('Интересы', interests, { hint: 'До 10 интересов. Нажмите Enter или запятую, чтобы добавить.' }),
+    interests: field('Интересы', interests, { hint: `Выберите до ${MAX_INTERESTS} интересов из списка.` }),
   };
   const submit = el('button', { type: 'submit', class: 'btn', testid: 'profile-save' }, profile ? 'Сохранить изменения' : 'Создать анкету');
   const form = el('form', { novalidate: true, testid: 'profile-form' },

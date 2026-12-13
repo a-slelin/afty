@@ -1,5 +1,6 @@
 import uuid
 
+from affinity_common.interests import INTERESTS
 from fastapi import APIRouter, File, Response, UploadFile, status
 
 from app.config import settings
@@ -18,6 +19,11 @@ from app.schemas.profile import (
 from app.services.questionnaire import QUESTIONS, SCALE
 
 router = APIRouter(prefix="/profiles", tags=["profiles"])
+
+
+@router.get("/interests")
+async def interest_catalog(_: CurrentUserDep) -> list[str]:
+    return sorted(INTERESTS)
 
 
 @router.get("/me", response_model=ProfileOut)
