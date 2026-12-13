@@ -192,6 +192,7 @@ export function dateField(name, iso = '') {
       pad(day);
       pad(month);
       sync();
+      hidden.dispatchEvent(new Event('input', { bubbles: true }));
     });
     if (input !== year) input.addEventListener('blur', () => { pad(input); sync(); });
   });
