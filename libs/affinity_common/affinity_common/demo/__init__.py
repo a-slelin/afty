@@ -267,7 +267,7 @@ class _Builder:
             birth_date=self.birth_date(age, exact_age),
             gender=gender,
             city=city,
-            bio=bio,
+            bio=content.render(bio, gender),
             interests=interests if interests is not None else self.rng.sample(content.INTERESTS, self.rng.randint(2, 7)),
             looking_for=looking_for if looking_for is not None else self.random_goals(),
             photos=[Photo(demo_id("photo", f"{user.key}:{i}"), i, name, i) for i in range(1, photos + 1)],
@@ -297,6 +297,8 @@ class _Builder:
         if a.id == b.id or (a.id, b.id) in self.liked or (a.id, b.id) in self.skipped:
             return False
         self.liked.add((a.id, b.id))
+        if message is not None:
+            message = content.render(message, self.profiles[a.id].gender)
         self.ds.likes.append(Like(a.id, b.id, at, is_super=message is not None, message=message))
         return True
 
@@ -334,7 +336,8 @@ class _Builder:
             for index, ((who, text), gap) in enumerate(zip(dialogue, gaps)):
                 if index:
                     t += timedelta(minutes=gap)
-                sender = first if who == 0 else second
+                sender, peer = (first, second) if who == 0 else (second, first)
+                text = content.render(text, self.profiles[sender.id].gender, self.profiles[peer.id].gender)
                 self.ds.messages.append(Message(demo_id("message", f"{chat.id}:{index}"), chat.id, sender.id, text, t))
             chat.last_message_at = t
         reference = chat.last_message_at or chat.created_at

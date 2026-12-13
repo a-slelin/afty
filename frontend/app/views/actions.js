@@ -66,7 +66,7 @@ export function matchDialog(card, match) {
     ? `Ваша совместимость — ${match.compatibility}%. ` : '';
   const dialog = openModal({
     kind: 'match', title: 'Это мэтч!', testid: 'match-modal', cls: 'match-modal',
-    text: `Вы и ${card.display_name} понравились друг другу. ${compat}Чат уже открыт — напишите первым.`,
+    text: `Вы и ${card.display_name} понравились друг другу. ${compat}Чат уже открыт. Начните разговор!`,
     body: el('div', { class: 'match-avatar' }, avatar(card, 'xl')),
     actions: [later, write],
   });
@@ -97,7 +97,7 @@ const REPORT_REASONS = [
   REPORT_OTHER,
 ];
 
-export function reportDialog(userId, name = 'пользователя') {
+export function reportDialog(userId, name = 'Пользователь') {
   const error = errorBox();
   const options = REPORT_REASONS.map((reason) => el('label', { class: 'radio' },
     el('input', { type: 'radio', name: 'reason', value: reason }), el('span', {}, reason)));
@@ -114,7 +114,7 @@ export function reportDialog(userId, name = 'пользователя') {
       submit));
   const dialog = openModal({
     kind: 'warning', iconName: 'flag', title: 'Пожаловаться', testid: 'report-modal',
-    text: `Расскажите, что не так с анкетой или поведением ${name}. Жалобу рассмотрит администратор.`, body: form,
+    text: `Анкета «${name}». Укажите причину жалобы. Её рассмотрит администратор.`, body: form,
   });
 
   form.addEventListener('change', (e) => {
@@ -146,10 +146,10 @@ export function reportDialog(userId, name = 'пользователя') {
 // --- Блокировка ---
 
 // Promise<boolean> — заблокирован ли пользователь
-export async function blockDialog(userId, name = 'пользователя') {
+export async function blockDialog(userId, name = 'Пользователь') {
   const ok = await confirmDialog({
     danger: true, iconName: 'ban', testid: 'block-modal',
-    title: `Заблокировать ${name}?`,
+    title: `Заблокировать аккаунт «${name}»?`,
     text: 'Мэтч и переписка будут удалены, вы перестанете видеть друг друга в ленте. Разблокировать можно в разделе «Анкета».',
     confirmText: 'Заблокировать',
   });

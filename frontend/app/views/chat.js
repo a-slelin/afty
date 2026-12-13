@@ -1,5 +1,5 @@
 import { del, get, post, session } from '../api.js';
-import { el, formatClock, formatDay, formatTime, icon, PRESENCE } from '../dom.js';
+import { el, formatClock, formatDay, formatTime, icon, presenceText } from '../dom.js';
 import { busy, confirmDialog, emptyState, errorBox, toastError } from '../ui.js';
 import { onChatEvent, sendChatEvent } from '../socket.js';
 import { blockDialog, reportDialog } from './actions.js';
@@ -19,9 +19,10 @@ export async function renderChats(app) {
     const list = chats.length
       ? el('div', { class: 'list' }, chats.map((c) => {
         const last = c.last_message;
-        const preview = last ? `${last.sender_id === me ? 'Вы: ' : ''}${last.text}` : 'Нет сообщений — напишите первым!';
+        const preview = last ? `${last.sender_id === me ? 'Вы: ' : ''}${last.text}` : 'Начните разговор';
         return el('a', { class: `list-item ${c.status === 'archived' ? 'archived' : ''}`, href: `#/chats/${c.id}`, testid: 'chat-item' },
-          el('div', { class: 'avatar-wrap' }, avatar(c.partner), c.partner_status === 'today' ? el('span', { class: 'online-dot', title: 'Был(а) в сети сегодня' }) : null),
+          el('div', { class: 'avatar-wrap' }, avatar(c.partner), c.partner_status === 'today'
+            ? el('span', { class: 'online-dot', title: presenceText(c.partner_status, c.partner?.gender) }) : null),
           el('div', { class: 'grow' },
             el('div', { class: 'row-line' },
               el('b', { class: 'ellipsis' }, c.partner ? c.partner.display_name : 'Анкета удалена'),
@@ -69,13 +70,16 @@ export async function renderChat(app, chatId) {
       }),
     }, icon('trash', { size: 19 })),
   ];
-  const status = el('div', { class: 'muted', testid: 'presence' }, PRESENCE[chat.partner_status]);
+  const status = el('div', { class: 'muted', testid: 'presence' }, presenceText(chat.partner_status, chat.partner?.gender));
   const header = [avatar(chat.partner), el('div', { class: 'grow' },
     profileName(chat.partner, chat.partner ? `${partnerName}, ${chat.partner.age}` : 'Анкета удалена'), status), ...actions];
   const cleanup = conversation(app, { chatId, history, base: `/chat/chats/${chatId}`, header,
     partnerName, back: '#/chats', archived: chat.status === 'archived' });
   const timer = setInterval(async () => {
-    try { status.textContent = PRESENCE[(await get(`/chat/presence/${chat.partner_id}`)).status]; } catch { /* статус необязателен */ }
+    try {
+      const current = await get(`/chat/presence/${chat.partner_id}`);
+      status.textContent = presenceText(current.status, chat.partner?.gender);
+    } catch { /* статус необязателен */ }
   }, 60000);
   return () => { cleanup(); clearInterval(timer); };
 }
@@ -168,7 +172,8 @@ function conversation(app, { chatId, base, history, header, back, partnerName, s
   if (!history.length) {
     messages.append(emptyState({
       iconName: 'message', title: reviewOwner || archived ? 'Сообщений пока нет' : 'Начните разговор',
-      text: reviewOwner || archived ? 'В этом чате не было сообщений.' : supportOwner ? 'Здесь можно написать сообщение.' : `Напишите ${partnerName} первым — например, про общий интерес из анкеты.`,
+      text: reviewOwner || archived ? 'В этом чате не было сообщений.'
+        : supportOwner ? 'Здесь можно написать сообщение.' : 'Отправьте первое сообщение. Спросите об общем интересе из анкеты.',
     }));
   }
 

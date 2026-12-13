@@ -72,7 +72,14 @@ export function formValues(form) {
   return Object.fromEntries(new FormData(form).entries());
 }
 
-export const PRESENCE = { today: 'был(а) в сети сегодня', yesterday: 'был(а) в сети вчера', long_ago: 'был(а) в сети давно' };
+export function presenceText(status, gender) {
+  const when = { today: 'сегодня', yesterday: 'вчера', long_ago: 'давно' }[status] || 'давно';
+  if (gender === 'male' || gender === 'female') {
+    return `${gender === 'female' ? 'была' : 'был'} в сети ${when}`;
+  }
+  return when === 'давно' ? 'Давно без активности' : `Последняя активность ${when}`;
+}
+
 export const GENDERS = { male: 'Мужской', female: 'Женский' };
 // Анкеты, созданные до удаления третьего варианта пола, показываются с такой подписью
 export const GENDER_UNKNOWN = 'Пол не указан';
