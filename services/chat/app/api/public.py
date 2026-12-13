@@ -38,10 +38,11 @@ async def history(
     user: CurrentUserDep,
     service: ChatServiceDep,
     before: datetime | None = None,
+    after: datetime | None = None,
     limit: int = Query(default=50, ge=1, le=200),
 ) -> list[MessageOut]:
     """История сообщений (старые сверху). Для подгрузки — before = sent_at самого старого."""
-    return await service.history(uuid.UUID(user.id), chat_id, before, limit)
+    return await service.history(uuid.UUID(user.id), chat_id, before, limit, after=after)
 
 
 @router.post("/chats/{chat_id}/messages", response_model=MessageOut, status_code=status.HTTP_201_CREATED)
@@ -71,3 +72,15 @@ async def get_presence(user_id: uuid.UUID, _: CurrentUserDep, service: ChatServi
 @router.post("/reports", response_model=ReportOut, status_code=status.HTTP_201_CREATED)
 async def report(data: ReportRequest, user: CurrentUserDep, service: ChatServiceDep) -> ReportOut:
     return await service.report(uuid.UUID(user.id), data.target_id, data.reason)
+
+
+@router.get("/support/messages")
+async def support_messages(user: CurrentUserDep, service: ChatServiceDep, before: datetime | None = None,
+                           after: datetime | None = None, limit: int = Query(50, ge=1, le=200)) -> list[MessageOut]:
+    return await service.support_history(uuid.UUID(user.id), before, after, limit)
+
+
+@router.post("/support/messages", status_code=201)
+async def send_support(data: SendMessage, user: CurrentUserDep, service: ChatServiceDep) -> MessageOut:
+    owner = uuid.UUID(user.id)
+    return await service.support_send(owner, owner, data.text)

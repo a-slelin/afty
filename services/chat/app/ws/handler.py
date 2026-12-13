@@ -7,6 +7,7 @@
 Сервер -> клиент:
   {"type": "message", "chat_id": "...", "message": {...}}
   {"type": "typing",  "chat_id": "...", "user_id": "...", "ttl": 5}
+  {"type": "support", "user_id": "..."}
   {"type": "pong"} | {"type": "error", "detail": "...", "request": {...}}
 """
 
@@ -18,7 +19,7 @@ import uuid
 
 from affinity_common import presence
 from affinity_common.errors import AppError
-from affinity_common.security import ACCESS
+from affinity_common.security import ACCESS, SCOPE_ADMIN
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from app.config import settings
@@ -43,8 +44,11 @@ async def chat_ws(websocket: WebSocket, token: str = "") -> None:
     await websocket.accept()
 
     pubsub = redis.pubsub()
-    await pubsub.subscribe(user_channel(user_id))
-    forward = asyncio.create_task(_forward_events(websocket, pubsub))
+    channels = [user_channel(user_id)]
+    if SCOPE_ADMIN in user.scopes:
+        channels.append(user_channel("support-admins"))
+    await pubsub.subscribe(*channels)
+    forward = asyncio.create_task(_forward_events(websocket, pubsub, token))
     try:
         while True:
             raw = await websocket.receive_text()
@@ -64,13 +68,19 @@ async def chat_ws(websocket: WebSocket, token: str = "") -> None:
         forward.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await forward
-        await pubsub.unsubscribe()
+        await pubsub.unsubscribe(*channels)
         await pubsub.aclose()
 
 
-async def _forward_events(websocket: WebSocket, pubsub) -> None:
+async def _forward_events(websocket: WebSocket, pubsub, token: str) -> None:
     async for item in pubsub.listen():
         if item.get("type") == "message":
+            # Вкладка может только читать сообщения. Проверяем отзыв и срок токена также перед доставкой.
+            try:
+                await guard.authenticate(token)
+            except AppError:
+                await websocket.close(code=WS_UNAUTHORIZED)
+                return
             await websocket.send_text(item["data"])
 
 

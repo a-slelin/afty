@@ -18,7 +18,7 @@ class EventBus:
     def __init__(self, redis: Redis) -> None:
         self.redis = redis
 
-    async def publish(self, user_ids: list[uuid.UUID], event: dict) -> None:
+    async def publish(self, user_ids: list[uuid.UUID | str], event: dict) -> None:
         payload = json.dumps(event, default=str, ensure_ascii=False)
         for user_id in user_ids:
             await self.redis.publish(user_channel(user_id), payload)

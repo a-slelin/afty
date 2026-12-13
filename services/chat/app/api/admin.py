@@ -1,10 +1,11 @@
 import uuid
+from datetime import datetime
 from typing import Literal
 
 from fastapi import APIRouter, Query
 
 from app.deps import AdminDep, ChatServiceDep, DebugDep
-from app.schemas.chat import ArchiveResult, ReportOut
+from app.schemas.chat import ArchiveResult, MessageOut, ReportOut, SendMessage, SupportThread
 
 router = APIRouter(prefix="/chat/admin", tags=["admin"])
 
@@ -34,6 +35,25 @@ async def reject_report(report_id: uuid.UUID, _: AdminDep, service: ChatServiceD
 async def block_report(report_id: uuid.UUID, duration: Literal["day", "week", "permanent"],
                        admin: AdminDep, service: ChatServiceDep) -> ReportOut:
     return await service.decide_report(report_id, "blocked", admin.id, duration)
+
+
+@router.get("/support")
+async def support_inbox(_: AdminDep, service: ChatServiceDep, limit: int = Query(50, ge=1, le=200),
+                        offset: int = Query(0, ge=0)) -> list[SupportThread]:
+    return await service.support_inbox(limit, offset)
+
+
+@router.get("/support/{user_id}/messages")
+async def support_history(user_id: uuid.UUID, _: AdminDep, service: ChatServiceDep,
+                          before: datetime | None = None, after: datetime | None = None,
+                          limit: int = Query(50, ge=1, le=200)) -> list[MessageOut]:
+    return await service.support_history(user_id, before, after, limit)
+
+
+@router.post("/support/{user_id}/messages", status_code=201)
+async def reply(user_id: uuid.UUID, data: SendMessage, admin: AdminDep, service: ChatServiceDep) -> MessageOut:
+    await service.require_support_owner(user_id)
+    return await service.support_send(user_id, uuid.UUID(admin.id), data.text)
 
 
 debug_router = APIRouter(prefix="/chat/debug", tags=["debug"])

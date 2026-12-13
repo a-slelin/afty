@@ -17,6 +17,19 @@ class ChatRepository:
     async def get(self, chat_id: uuid.UUID) -> Chat | None:
         return await self.session.get(Chat, chat_id)
 
+    async def support_chat(self, owner: uuid.UUID) -> Chat:
+        await self.session.execute(
+            insert(Chat).values(support_user_id=owner).on_conflict_do_nothing(index_elements=["support_user_id"])
+        )
+        return (await self.session.scalars(select(Chat).where(Chat.support_user_id == owner).with_for_update())).one()
+
+    async def support_inbox(self, limit: int, offset: int) -> list[Chat]:
+        query = select(Chat).where(Chat.support_user_id.is_not(None), Chat.last_message_at.is_not(None))
+        return list(await self.session.scalars(query.order_by(Chat.last_message_at.desc(), Chat.id).limit(limit).offset(offset)))
+
+    async def delete_support(self, owner: uuid.UUID) -> None:
+        await self.session.execute(delete(Chat).where(Chat.support_user_id == owner))
+
     async def cutoffs(self, user_id: uuid.UUID, chat_ids: list[uuid.UUID]) -> dict[uuid.UUID, datetime]:
         rows = await self.session.execute(select(ClearedChat.chat_id, ClearedChat.cleared_at).where(
             ClearedChat.user_id == user_id, ClearedChat.chat_id.in_(chat_ids)
@@ -50,15 +63,29 @@ class ChatRepository:
         await self.session.flush()
         await self.session.refresh(message)
 
-    async def messages(self, chat_id: uuid.UUID, before: datetime | None, limit: int, after: datetime | None = None) -> list[Message]:
+    async def messages(
+        self, chat_id: uuid.UUID, before: datetime | None, limit: int,
+        cutoff: datetime | None = None, after: datetime | None = None,
+    ) -> list[Message]:
         query = select(Message).where(Message.chat_id == chat_id)
-        if after is not None:
-            query = query.where(Message.sent_at > after)
+        if cutoff is not None:
+            query = query.where(Message.sent_at > cutoff)
         if before is not None:
             query = query.where(Message.sent_at < before)
+        if after is not None:
+            query = query.where(Message.sent_at > after).order_by(Message.sent_at)
+            return list(await self.session.scalars(query.limit(limit)))
         rows = list(await self.session.scalars(query.order_by(Message.sent_at.desc()).limit(limit)))
         rows.reverse()  # старые сверху
         return rows
+
+    async def support_messages(
+        self, owner: uuid.UUID, before: datetime | None, after: datetime | None, limit: int
+    ) -> list[Message]:
+        chat_id = await self.session.scalar(select(Chat.id).where(Chat.support_user_id == owner))
+        if chat_id is None:
+            return []
+        return await self.messages(chat_id, before, limit, after=after)
 
     async def last_messages(self, chat_ids: list[uuid.UUID]) -> dict[uuid.UUID, Message]:
         if not chat_ids:

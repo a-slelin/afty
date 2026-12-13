@@ -6,6 +6,7 @@ from affinity_common import presence
 from affinity_common.errors import BadRequest, Conflict, Forbidden, NotFound
 from affinity_common.redis import rate_limit
 from redis.asyncio import Redis
+from redis.exceptions import RedisError
 from sqlalchemy import func
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -14,7 +15,7 @@ from app.config import Settings
 from app.models import Chat, Message, Report
 from app.models.chat import CHAT_ACTIVE, REPORT_OPEN, REPORT_RESOLVED
 from app.repositories.chat import ChatRepository, ReportRepository
-from app.schemas.chat import ChatOut, MessageOut, PresenceOut, ReportOut
+from app.schemas.chat import ChatOut, MessageOut, PresenceOut, ReportOut, SupportThread
 from app.services.events import EventBus, typing_key
 
 
@@ -118,11 +119,13 @@ class ChatService:
     # --- сообщения ---
 
     async def history(
-        self, user_id: uuid.UUID, chat_id: uuid.UUID, before: datetime | None, limit: int, *, include_cleared: bool = False
+        self, user_id: uuid.UUID, chat_id: uuid.UUID, before: datetime | None, limit: int, *,
+        after: datetime | None = None, include_cleared: bool = False,
     ) -> list[MessageOut]:
         await self._chat_for_user(chat_id, user_id)
         cutoffs = {} if include_cleared else await self.chats.cutoffs(user_id, [chat_id])
-        return [MessageOut.model_validate(m) for m in await self.chats.messages(chat_id, before, limit, cutoffs.get(chat_id))]
+        rows = await self.chats.messages(chat_id, before, limit, cutoff=cutoffs.get(chat_id), after=after)
+        return [MessageOut.model_validate(m) for m in rows]
 
     async def clear_chat(self, user_id: uuid.UUID, chat_id: uuid.UUID) -> None:
         await self._chat_for_user(chat_id, user_id)
@@ -162,6 +165,37 @@ class ChatService:
         await self.events.publish(
             [match.user_a, match.user_b], {"type": "message", "chat_id": str(chat.id), "message": out.model_dump()}
         )
+        return out
+
+    # В поддержке владелец определяется токеном пользователя либо защищённым маршрутом администратора.
+    async def require_support_owner(self, owner: uuid.UUID) -> None:
+        if not await self.auth.user_exists(owner):
+            raise NotFound("Пользователь не найден")
+
+    async def support_inbox(self, limit: int, offset: int) -> list[SupportThread]:
+        chats = await self.chats.support_inbox(limit, offset)
+        cards = await self.profiles.cards([c.support_user_id for c in chats])
+        last = await self.chats.last_messages([c.id for c in chats])
+        return [SupportThread(
+            id=c.id, user_id=c.support_user_id,
+            display_name=cards[c.support_user_id].display_name if c.support_user_id in cards else None,
+            last_message=MessageOut.model_validate(last[c.id]) if c.id in last else None,
+        ) for c in chats]
+
+    async def support_history(self, owner: uuid.UUID, before: datetime | None, after: datetime | None,
+                              limit: int) -> list[MessageOut]:
+        rows = await self.chats.support_messages(owner, before, after, limit)
+        return [MessageOut.model_validate(m) for m in rows]
+
+    async def support_send(self, owner: uuid.UUID, sender: uuid.UUID, text: str) -> MessageOut:
+        text = await self._message_text(sender, text)
+        chat = await self.chats.support_chat(owner)
+        out = await self._store_message(chat, sender, text)
+        try:
+            await self.events.publish([owner, "support-admins"], {"type": "support", "user_id": str(owner)})
+        except RedisError:
+            # Сообщение уже сохранено. Клиент получит его при следующей синхронизации.
+            logger.warning("support notification failed for %s", chat.id, exc_info=True)
         return out
 
     # --- «печатает…» ---
@@ -248,6 +282,7 @@ class ChatService:
     async def delete_user(self, user_id: uuid.UUID) -> None:
         matches = await self.matching.user_matches(user_id)
         await self.chats.delete_by_matches([m.id for m in matches])
+        await self.chats.delete_support(user_id)
         await self.chats.delete_messages_by_sender(user_id)
         await self.reports.delete_for_user(user_id)
         await self.session.commit()

@@ -46,6 +46,13 @@ class ChatOut(BaseModel):
     last_message: MessageOut | None = None
 
 
+class SupportThread(BaseModel):
+    id: uuid.UUID
+    user_id: uuid.UUID
+    display_name: str | None = None
+    last_message: MessageOut | None = None
+
+
 class PresenceOut(BaseModel):
     user_id: uuid.UUID
     status: PresenceStatus
