@@ -3,7 +3,7 @@ import uuid
 from fastapi import APIRouter, Query
 
 from app.deps import AdminDep, AuthServiceDep, DebugDep
-from app.schemas.auth import UserAdminView
+from app.schemas.auth import BlockRequest, UserAdminView
 
 router = APIRouter(prefix="/auth/admin", tags=["admin"])
 
@@ -21,8 +21,10 @@ async def list_users(
 
 
 @router.post("/users/{user_id}/block", response_model=UserAdminView)
-async def block_user(user_id: uuid.UUID, admin: AdminDep, service: AuthServiceDep) -> UserAdminView:
-    user = await service.set_active(admin.id, user_id, active=False)
+async def block_user(
+    user_id: uuid.UUID, admin: AdminDep, service: AuthServiceDep, data: BlockRequest | None = None
+) -> UserAdminView:
+    user = await service.set_active(admin.id, user_id, active=False, duration=data.duration if data else "permanent")
     return UserAdminView.model_validate(user)
 
 

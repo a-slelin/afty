@@ -14,6 +14,14 @@ class UserRepository:
     async def get(self, user_id: uuid.UUID) -> User | None:
         return await self.session.get(User, user_id)
 
+    async def lock(self, user_id: uuid.UUID) -> User | None:
+        return await self.session.get(User, user_id, with_for_update=True, populate_existing=True)
+
+    async def expired_blocks(self, now: datetime) -> list[uuid.UUID]:
+        return list(await self.session.scalars(
+            select(User.id).where(User.blocked_until <= now).order_by(User.blocked_until).limit(100)
+        ))
+
     async def get_by_email(self, email: str) -> User | None:
         return await self.session.scalar(select(User).where(func.lower(User.email) == email.lower()))
 

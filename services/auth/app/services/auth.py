@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import logging
 import time
@@ -89,10 +90,19 @@ class AuthService:
         user = await self.users.get_by_email(data.email.strip())
         if user is None or not await verify_password(data.password, user.password_hash):
             raise Unauthorized("Неверный email или пароль")
+        # Выдача токенов и блокировка аккаунта сериализованы по одной записи.
+        user = await self.users.lock(user.id)
+        if user is None:
+            raise Unauthorized("Пользователь недоступен")
+        await self._release_if_expired(user)
         if not user.is_active:
             raise Forbidden("Аккаунт заблокирован администратором")
         # Успешный вход не должен «съедать» попытки: лимит — на подбор пароля
         await reset_rate_limit(self.redis, rate_key)
+        # iat и метка отзыва имеют точность до секунды. Не выдаём уже отозванный токен.
+        revoked = await self.redis.get(revoked_user_key(str(user.id)))
+        while revoked is not None and int(revoked) == int(time.time()):
+            await asyncio.sleep(max(0.001, int(revoked) + 1 - time.time()))
         pair = TokenPair(access_token=self._issue_access(user), refresh_token=await self._issue_refresh(user))
         await self.session.commit()
         return pair
@@ -100,6 +110,9 @@ class AuthService:
     async def refresh(self, refresh_token: str) -> str:
         payload = self.codec.decode(refresh_token, REFRESH)
         jti = payload["jti"]
+        user = await self.users.lock(uuid.UUID(payload["sub"]))
+        if user is None or not user.is_active:
+            raise Unauthorized("Пользователь недоступен")
         stored = await self.tokens.get(uuid.UUID(jti))
         if stored is None or stored.revoked or stored.token_hash != _hash_token(refresh_token):
             raise Unauthorized("Refresh-токен отозван")
@@ -108,9 +121,6 @@ class AuthService:
             raise Unauthorized("Срок действия refresh-токена истёк")
         if not await self.redis.exists(refresh_key(jti)):
             await self.redis.set(refresh_key(jti), str(stored.user_id), ex=ttl)
-        user = await self.users.get(stored.user_id)
-        if user is None or not user.is_active:
-            raise Unauthorized("Пользователь недоступен")
         return self._issue_access(user)
 
     async def logout(self, refresh_token: str) -> None:
@@ -141,19 +151,35 @@ class AuthService:
 
     # --- администрирование ---
 
-    async def set_active(self, admin_id: str, user_id: uuid.UUID, active: bool) -> User:
+    async def release_expired_block(self, user_id: uuid.UUID) -> None:
+        # Повторно проверяем срок под блокировкой: администратор мог успеть продлить бан.
+        user = await self.users.lock(user_id)
+        if user:
+            await self._release_if_expired(user)
+        await self.session.commit()
+
+    async def _release_if_expired(self, user: User) -> None:
+        if user.blocked_until and user.blocked_until <= datetime.now(UTC):
+            await self._change_block(user, active=True)
+
+    async def set_active(self, admin_id: str, user_id: uuid.UUID, active: bool, duration: str = "permanent") -> User:
         if str(user_id) == admin_id:
             raise Conflict("Нельзя заблокировать самого себя")
-        user = await self.users.get(user_id)
+        user = await self.users.lock(user_id)
         if user is None:
             raise NotFound("Пользователь не найден")
+        await self._change_block(user, active, duration)
+        await self.session.commit()
+        return user
+
+    async def _change_block(self, user: User, active: bool, duration: str = "permanent") -> None:
+        days = {"day": 1, "week": 7, "permanent": None}[duration]
+        user.blocked_until = datetime.now(UTC) + timedelta(days=days) if not active and days else None
         user.is_active = active
         # Сначала profile-service: если он недоступен, бан не применится частично
         await self.cleaner.set_banned(str(user.id), banned=not active)
         if not active:
             await self._revoke_all_sessions(user)
-        await self.session.commit()
-        return user
 
     async def ensure_admin(self, email: str, password: str) -> None:
         user = await self.users.get_by_email(email)

@@ -10,6 +10,16 @@ const STATUS_OPTIONS = [
 
 const shortId = (id) => el('code', { title: id }, `${id.slice(0, 8)}…`);
 
+function durationPicker() {
+  return dropdown({
+    name: 'duration', value: 'day', options: [
+      { value: 'day', label: 'На сутки' },
+      { value: 'week', label: 'На неделю' },
+      { value: 'permanent', label: 'Бессрочно' },
+    ],
+  });
+}
+
 export async function renderAdmin(app) {
   if (!session.user.scopes.includes('admin')) {
     app.replaceChildren(emptyState({ iconName: 'lock', title: 'Нет доступа', text: 'Раздел доступен только администратору.' }));
@@ -20,17 +30,19 @@ export async function renderAdmin(app) {
   let statusFilter = 'open';
 
   async function setActive(userId, active, label) {
+    const duration = active ? null : durationPicker();
     const ok = await confirmDialog({
+      body: duration,
       danger: !active, kind: 'info', iconName: active ? 'check' : 'ban', testid: 'admin-confirm',
       title: active ? 'Разблокировать пользователя?' : 'Заблокировать пользователя?',
       text: active
-        ? `${label} снова сможет войти, а его анкета вернётся в ленту.`
+        ? `${label} снова сможет войти. Личные настройки видимости сохранятся.`
         : `${label} не сможет войти и пользоваться сервисом, анкета пропадёт из ленты. Блокировку можно снять.`,
       confirmText: active ? 'Разблокировать' : 'Заблокировать',
     });
     if (!ok) return;
     try {
-      await post(`/auth/admin/users/${userId}/${active ? 'unblock' : 'block'}`);
+      await post(`/auth/admin/users/${userId}/${active ? 'unblock' : 'block'}`, active ? undefined : { duration: duration.value });
       toast(active ? 'Пользователь разблокирован' : 'Пользователь заблокирован');
       await Promise.all([drawReports(), drawUsers()]);
     } catch (err) { toastError(err); }
@@ -74,11 +86,13 @@ export async function renderAdmin(app) {
           el('td', {}, u.email),
           el('td', {}, shortId(u.id)),
           el('td', {}, u.role === 'admin' ? 'администратор' : 'пользователь'),
-          el('td', {}, u.is_active ? el('span', { class: 'badge ok' }, 'активен') : el('span', { class: 'badge warn' }, 'заблокирован')),
+          el('td', {}, u.is_active ? el('span', { class: 'badge ok' }, 'активен')
+            : el('span', { class: 'badge warn' }, u.blocked_until
+              ? `до ${new Date(u.blocked_until).toLocaleString('ru')}` : 'заблокирован бессрочно')),
           el('td', {}, u.id === session.user.id ? null
             : el('button', {
               type: 'button', class: `btn small ${u.is_active ? 'danger' : 'ghost'}`, testid: 'user-toggle',
-              onclick: () => setActive(u.id, !u.is_active, u.email),
+              onclick: (e) => busy(e.currentTarget, () => setActive(u.id, !u.is_active, u.email)),
             }, u.is_active ? 'Заблокировать' : 'Разблокировать')))))))
       : el('p', { class: 'muted pad' }, 'Никого не найдено'));
   }

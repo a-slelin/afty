@@ -1,5 +1,6 @@
 import uuid
 from datetime import date, datetime
+from typing import Literal
 
 from affinity_common.validation import ensure_adult
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
@@ -60,6 +61,10 @@ class MeResponse(BaseModel):
     created_at: datetime
 
 
+class BlockRequest(BaseModel):
+    duration: Literal["day", "week", "permanent"] = "permanent"
+
+
 class UserAdminView(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -67,6 +72,7 @@ class UserAdminView(BaseModel):
     email: str
     role: str
     is_active: bool
+    blocked_until: datetime | None
     created_at: datetime
 
 
