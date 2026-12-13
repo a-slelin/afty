@@ -4,9 +4,9 @@ import { el, icon } from './dom.js';
 import { connectSocket, disconnectSocket } from './socket.js';
 import { emptyState, loader } from './ui.js';
 import { logoutDialog } from './views/actions.js';
-import { renderAdmin } from './views/admin.js';
+import { renderAdmin, renderSupportInbox } from './views/admin.js';
 import { renderAuth } from './views/auth.js';
-import { renderChat, renderChats } from './views/chat.js';
+import { renderChat, renderChats, renderSupport } from './views/chat.js';
 import { renderFeed } from './views/feed.js';
 import { renderMatches } from './views/matches.js';
 import { renderProfile } from './views/profile.js';
@@ -18,6 +18,9 @@ const routes = [
   { pattern: /^\/matches$/, view: renderMatches, title: 'Мэтчи' },
   { pattern: /^\/chats$/, view: renderChats, title: 'Чаты' },
   { pattern: /^\/chats\/([0-9a-f-]+)$/, view: renderChat, title: 'Чат' },
+  { pattern: /^\/support$/, view: renderSupport, title: 'Чат поддержки' },
+  { pattern: /^\/admin\/support$/, view: renderSupportInbox, title: 'Чат поддержки' },
+  { pattern: /^\/admin\/support\/([0-9a-f-]+)$/, view: renderSupport, title: 'Чат поддержки' },
   { pattern: /^\/admin$/, view: renderAdmin, title: 'Администрирование' },
 ];
 
@@ -27,6 +30,7 @@ const NAV = [
   { href: '#/chats', label: 'Чаты', icon: 'message' },
   { href: '#/profile', label: 'Анкета', icon: 'user' },
   { href: '#/admin', label: 'Админ', icon: 'shield', admin: true },
+  { href: '#/admin/support', label: 'Чат поддержки', icon: 'message', admin: true },
 ];
 
 // метка для страховочного скрипта в index.html: приложение загрузилось и работает
@@ -38,11 +42,15 @@ let renderToken = 0;
 async function router() {
   const path = location.hash.replace(/^#/, '') || '/feed';
   const loggedIn = Boolean(session.access);
+  const isAdmin = session.user?.scopes.includes('admin');
+  const home = isAdmin ? '#/admin' : '#/feed';
   const route = routes.find((r) => r.pattern.test(path));
 
-  if (!route) { location.hash = loggedIn ? '#/feed' : '#/login'; return; }
+  if (!route) { location.hash = loggedIn ? home : '#/login'; return; }
   if (!route.public && !loggedIn) { location.hash = '#/login'; return; }
-  if (route.public && loggedIn) { location.hash = '#/feed'; return; }
+  if (route.public && loggedIn) { location.hash = home; return; }
+
+  if (isAdmin && !path.startsWith('/admin')) { location.hash = '#/admin'; return; }
 
   updateNav(path);
   document.title = `${route.title} — Affinity`;
@@ -55,11 +63,17 @@ async function router() {
   document.querySelectorAll('dialog[open]').forEach((d) => d.close());
   const token = ++renderToken;
   const app = document.getElementById('app');
-  app.replaceChildren(loader());
+  const screen = el('div', {}, loader());
+  app.replaceChildren(screen);
   window.scrollTo(0, 0);
   try {
     const params = path.match(route.pattern).slice(1);
-    const result = await route.view(app, ...params);
+    if (path.startsWith('/admin') && !isAdmin) {
+      app.replaceChildren(emptyState({ iconName: 'lock', title: 'Нет доступа', text: 'Раздел доступен только администратору.' }));
+      return;
+    }
+    // Асинхронный ответ предыдущего экрана не должен заменить уже открытую страницу.
+    const result = await route.view(screen, ...params);
     // пока экран грузился, пользователь мог уйти на другой
     if (token === renderToken) cleanup = result;
     else if (typeof result === 'function') result();
@@ -80,8 +94,12 @@ function updateNav(path) {
   actions.hidden = !user;
   if (!user) { nav.replaceChildren(); actions.replaceChildren(); return; }
   const isAdmin = user.scopes.includes('admin');
-  nav.replaceChildren(...NAV.filter((item) => !item.admin || isAdmin).map((item) => {
-    const active = path.startsWith(item.href.slice(1));
+  const sections = NAV.filter((item) => Boolean(item.admin) === isAdmin);
+  const sectionPath = path === '/support' ? '/chats' : path;
+  // Вложенная вкладка поддержки идёт после общего раздела администрирования.
+  const activeItem = sections.filter((item) => sectionPath.startsWith(item.href.slice(1))).at(-1);
+  nav.replaceChildren(...sections.map((item) => {
+    const active = item === activeItem;
     return el('a', { href: item.href, class: active ? 'active' : '', 'aria-current': active ? 'page' : null, testid: `nav-${item.href.slice(2)}` },
       icon(item.icon, { size: 20, filled: false }), el('span', {}, item.label));
   }));

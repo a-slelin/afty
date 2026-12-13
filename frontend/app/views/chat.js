@@ -10,9 +10,11 @@ const MESSAGE_MAX = 2000;
 
 export async function renderChats(app) {
   let alive = true;
+  let revision = 0;
   async function draw() {
+    const request = ++revision;
     const chats = await get('/chat/chats');
-    if (!alive) return;
+    if (!alive || request !== revision) return;
     const me = session.user?.id;
     const list = chats.length
       ? el('div', { class: 'list' }, chats.map((c) => {
@@ -32,19 +34,65 @@ export async function renderChats(app) {
         text: 'Чат открывается после мэтча — когда симпатия взаимна.',
         action: el('a', { class: 'btn', href: '#/matches' }, 'К мэтчам'),
       });
-    app.replaceChildren(el('div', { class: 'page' }, el('div', { class: 'page-head' }, el('h1', {}, 'Чаты')),
+    app.replaceChildren(el('div', { class: 'page' }, el('div', { class: 'page-head' }, el('h1', {}, 'Чаты'),
+      el('a', { class: 'btn ghost', href: '#/support' }, icon('message', { size: 18 }), 'Чат поддержки')),
       chats.length ? el('div', { class: 'card flush' }, list) : list));
   }
   await draw();
   // Обновляем список при новых сообщениях
-  const off = onChatEvent((event) => { if (event.type === 'message') draw().catch(() => {}); });
+  const off = onChatEvent((event) => {
+    if (event.type === 'message' || event.type === 'connected') draw().catch(() => {});
+  });
   return () => { alive = false; off(); };
 }
 
 export async function renderChat(app, chatId) {
-  const me = session.user.id;
   const [chat, history] = await Promise.all([get(`/chat/chats/${chatId}`), get(`/chat/chats/${chatId}/messages?limit=${PAGE}`)]);
   const partnerName = chat.partner ? chat.partner.display_name : 'Собеседник';
+  const actions = [
+    el('button', {
+      type: 'button', class: 'icon-btn', title: 'Пожаловаться', 'aria-label': 'Пожаловаться', testid: 'chat-report',
+      onclick: () => reportDialog(chat.partner_id, partnerName),
+    }, icon('flag', { size: 19 })),
+    el('button', {
+      type: 'button', class: 'icon-btn danger-text', title: 'Заблокировать', 'aria-label': 'Заблокировать', testid: 'chat-block',
+      onclick: async () => { if (await blockDialog(chat.partner_id, partnerName)) location.hash = '#/chats'; },
+    }, icon('ban', { size: 19 })),
+    el('button', {
+      type: 'button', class: 'icon-btn danger-text', title: 'Удалить у себя', 'aria-label': 'Удалить у себя', testid: 'chat-delete',
+      onclick: (e) => busy(e.currentTarget, async () => {
+        if (!await confirmDialog({
+          title: 'Удалить переписку у себя?', danger: true, confirmText: 'Удалить у себя',
+          text: 'У собеседника останется вся история. У вас чат появится снова с новым сообщением.',
+        })) return;
+        try { await del(`/chat/chats/${chatId}`); location.hash = '#/chats'; } catch (err) { toastError(err); }
+      }),
+    }, icon('trash', { size: 19 })),
+  ];
+  const status = el('div', { class: 'muted', testid: 'presence' }, PRESENCE[chat.partner_status]);
+  const header = [avatar(chat.partner), el('div', { class: 'grow' },
+    profileName(chat.partner, chat.partner ? `${partnerName}, ${chat.partner.age}` : 'Анкета удалена'), status), ...actions];
+  const cleanup = conversation(app, { chatId, history, base: `/chat/chats/${chatId}`, header,
+    partnerName, back: '#/chats', archived: chat.status === 'archived' });
+  const timer = setInterval(async () => {
+    try { status.textContent = PRESENCE[(await get(`/chat/presence/${chat.partner_id}`)).status]; } catch { /* статус необязателен */ }
+  }, 60000);
+  return () => { cleanup(); clearInterval(timer); };
+}
+
+export async function renderSupport(app, owner) {
+  const admin = Boolean(owner);
+  const base = admin ? `/chat/admin/support/${owner}` : '/chat/support';
+  const history = await get(`${base}/messages?limit=${PAGE}`);
+  const header = [icon('message'), el('div', { class: 'grow' }, el('b', {}, 'Чат поддержки'),
+    admin ? el('div', {}, el('code', {}, owner)) : null)];
+  return conversation(app, { base, history, header, supportOwner: owner || session.user.id,
+    back: admin ? '#/admin/support' : '#/chats', partnerName: admin ? 'Пользователь' : 'Поддержка' });
+}
+
+function conversation(app, { chatId, base, history, header, back, partnerName, supportOwner, archived = false }) {
+  const me = session.user.id;
+  const ordinary = !supportOwner;
   const error = errorBox();
   const seen = new Set();
   let oldest = history.length ? history[0].sent_at : null;
@@ -53,13 +101,13 @@ export async function renderChat(app, chatId) {
 
   const messages = el('div', { class: 'messages', testid: 'messages' });
   const typing = el('div', { class: 'typing', testid: 'typing', 'aria-live': 'polite' });
-  const statusLine = el('div', { class: 'muted', testid: 'presence' }, PRESENCE[chat.partner_status]);
   const input = el('textarea', { placeholder: 'Сообщение…', maxlength: MESSAGE_MAX, rows: 1, 'aria-label': 'Сообщение', testid: 'chat-input' });
   const sendBtn = el('button', { type: 'submit', class: 'round send', 'aria-label': 'Отправить', title: 'Отправить', testid: 'chat-send' }, icon('send', { size: 20 }));
   const composer = el('form', { class: 'composer', novalidate: true }, input, sendBtn);
-  const archived = chat.status === 'archived';
+  const mine = (m) => supportOwner && me !== supportOwner ? m.sender_id !== supportOwner : m.sender_id === me;
 
-  const bubble = (m) => el('div', { class: `msg ${m.sender_id === me ? 'mine' : ''}`, testid: 'msg' }, m.text, el('time', {}, formatClock(m.sent_at)));
+  const bubble = (m) => el('div', { class: `msg ${mine(m) ? 'mine' : ''}`, testid: 'msg' },
+    m.text, el('time', {}, formatClock(m.sent_at)));
   const dayMark = (iso) => el('div', { class: 'day-mark' }, formatDay(iso));
   const dayKey = (iso) => new Date(iso).toDateString();
 
@@ -96,7 +144,7 @@ export async function renderChat(app, chatId) {
   const moreBtn = el('button', { type: 'button', class: 'btn ghost small load-more', hidden: !hasMore, testid: 'load-more' }, 'Показать более ранние');
   moreBtn.addEventListener('click', () => busy(moreBtn, async () => {
     try {
-      const batch = await get(`/chat/chats/${chatId}/messages?limit=${PAGE}&before=${encodeURIComponent(oldest)}`);
+      const batch = await get(`${base}/messages?limit=${PAGE}&before=${encodeURIComponent(oldest)}`);
       if (batch.length) {
         oldest = batch[0].sent_at;
         prependMessages(batch);
@@ -110,8 +158,8 @@ export async function renderChat(app, chatId) {
   history.forEach(addMessage);
   if (!history.length) {
     messages.append(emptyState({
-      iconName: 'message', title: 'Начните разговор',
-      text: archived ? 'В этом чате не было сообщений.' : `Напишите ${partnerName} первым — например, про общий интерес из анкеты.`,
+      iconName: 'message', title: archived ? 'Сообщений пока нет' : 'Начните разговор',
+      text: archived ? 'В этом чате не было сообщений.' : supportOwner ? 'Здесь можно написать сообщение.' : `Напишите ${partnerName} первым — например, про общий интерес из анкеты.`,
     }));
   }
 
@@ -133,9 +181,10 @@ export async function renderChat(app, chatId) {
     input.value = '';
     grow();
     // Через WebSocket; если соединения нет — через REST
-    if (!sendChatEvent({ type: 'message', chat_id: chatId, text })) {
+    if (!ordinary || !sendChatEvent({ type: 'message', chat_id: chatId, text })) {
       try {
-        addMessage(await post(`/chat/chats/${chatId}/messages`, { text }));
+        await post(`${base}/messages`, { text });
+        await syncHistory();
       } catch (err) {
         error.show(err);
         if (!input.value) { input.value = text; grow(); } // не теряем набранный текст
@@ -151,18 +200,45 @@ export async function renderChat(app, chatId) {
   input.addEventListener('input', () => {
     grow();
     const now = Date.now();
-    if (input.value && now - lastTyping > 2000) {
+    if (ordinary && input.value && now - lastTyping > 2000) {
       lastTyping = now;
       sendChatEvent({ type: 'typing', chat_id: chatId });
     }
   });
 
+  // После разрыва WebSocket подгружаем все пропущенные ответы по серверному времени.
+  let cursor = history.at(-1)?.sent_at || '1970-01-01T00:00:00Z';
+  let syncing = false;
+  let requested = false;
+  let closed = false;
+  async function syncHistory() {
+    requested = true;
+    if (syncing) return;
+    syncing = true;
+    try {
+      while (requested && !closed) {
+        requested = false;
+        const batch = await get(`${base}/messages?limit=${PAGE}&after=${encodeURIComponent(cursor)}`);
+        if (closed) return;
+        batch.forEach(addMessage);
+        if (batch.length) cursor = batch.at(-1).sent_at;
+        if (batch.length === PAGE) requested = true;
+      }
+    } catch (err) { if (!closed) error.show(err); }
+    finally { syncing = false; }
+  }
+
   let typingTimer;
   const unsubscribe = onChatEvent((event) => {
+    if (event.type === 'connected') { syncHistory(); return; }
+    if (supportOwner) {
+      if (event.type === 'support' && event.user_id === supportOwner) syncHistory();
+      return;
+    }
     if (event.type === 'error' && !event.chat_id) { error.show(event.detail); return; }
     if (event.chat_id !== chatId) return;
     if (event.type === 'message') {
-      addMessage(event.message);
+      syncHistory();
       if (event.message.sender_id !== me) typing.textContent = '';
     } else if (event.type === 'typing' && event.user_id !== me) {
       typing.replaceChildren(el('span', { class: 'typing-dots' }, el('i'), el('i'), el('i')), `${partnerName} печатает…`);
@@ -171,37 +247,10 @@ export async function renderChat(app, chatId) {
     }
   });
 
-  const presenceTimer = setInterval(async () => {
-    try {
-      const p = await get(`/chat/presence/${chat.partner_id}`);
-      statusLine.textContent = PRESENCE[p.status];
-    } catch { /* не критично */ }
-  }, 60000);
-
   app.replaceChildren(el('div', { class: 'page chat-page' }, el('div', { class: 'card chat' },
     el('div', { class: 'chat-header' },
-      el('a', { class: 'icon-btn', href: '#/chats', 'aria-label': 'К списку чатов', title: 'К списку чатов', testid: 'chat-back' }, icon('arrowLeft', { size: 20 })),
-      avatar(chat.partner),
-      el('div', { class: 'grow' },
-        profileName(chat.partner, chat.partner ? `${chat.partner.display_name}, ${chat.partner.age}` : 'Анкета удалена'), statusLine),
-      el('button', {
-        type: 'button', class: 'icon-btn', title: 'Пожаловаться', 'aria-label': 'Пожаловаться', testid: 'chat-report',
-        onclick: () => reportDialog(chat.partner_id, partnerName),
-      }, icon('flag', { size: 19 })),
-      el('button', {
-        type: 'button', class: 'icon-btn danger-text', title: 'Удалить у себя', 'aria-label': 'Удалить у себя', testid: 'chat-delete',
-        onclick: (e) => busy(e.currentTarget, async () => {
-          if (!await confirmDialog({
-            title: 'Удалить переписку у себя?', danger: true, confirmText: 'Удалить у себя',
-            text: 'У собеседника останется вся история. У вас чат появится снова с новым сообщением.',
-          })) return;
-          try { await del(`/chat/chats/${chatId}`); location.hash = '#/chats'; } catch (err) { toastError(err); }
-        }),
-      }, icon('trash', { size: 19 })),
-      el('button', {
-        type: 'button', class: 'icon-btn danger-text', title: 'Заблокировать', 'aria-label': 'Заблокировать', testid: 'chat-block',
-        onclick: async () => { if (await blockDialog(chat.partner_id, partnerName)) location.hash = '#/chats'; },
-      }, icon('ban', { size: 19 }))),
+      el('a', { class: 'icon-btn', href: back, 'aria-label': 'Назад', testid: 'chat-back' }, icon('arrowLeft', { size: 20 })),
+      ...header),
     archived
       ? el('div', { class: 'banner', testid: 'archived-banner' }, icon('archive', { size: 16 }),
         'Чат перенесён в архив из-за долгой неактивности. Историю можно читать, писать — нельзя.')
@@ -209,10 +258,13 @@ export async function renderChat(app, chatId) {
     messages, typing, composer, error)));
   messages.scrollTop = messages.scrollHeight;
   if (!archived) input.focus();
+  syncHistory();
+  const fallback = setInterval(syncHistory, 15000);
 
   return () => {
+    closed = true;
+    clearInterval(fallback);
     unsubscribe();
-    clearInterval(presenceTimer);
     clearTimeout(typingTimer);
   };
 }

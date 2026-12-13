@@ -19,14 +19,20 @@ export function connectSocket() {
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
   const socket = new WebSocket(`${proto}://${location.host}/api/chat/ws?token=${encodeURIComponent(session.access)}`);
   ws = socket;
-  socket.onopen = () => { retryDelay = 1000; };
+  socket.onopen = () => {
+    if (ws !== socket) return;
+    retryDelay = 1000;
+    listeners.forEach((fn) => fn({ type: 'connected' }));
+  };
   socket.onmessage = (e) => {
+    if (ws !== socket) return;
     let event;
     try { event = JSON.parse(e.data); } catch { return; }
     listeners.forEach((fn) => fn(event));
   };
   socket.onclose = async (e) => {
-    if (ws === socket) ws = null;
+    if (ws !== socket) return;
+    ws = null;
     if (stopped) return;
     // токен мог истечь — обновляем и переподключаемся
     if (e.code === 4401 || e.code === 1006) await refreshAccess();

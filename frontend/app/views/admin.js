@@ -1,5 +1,6 @@
 import { get, post, session } from '../api.js';
 import { el, formatTime } from '../dom.js';
+import { onChatEvent } from '../socket.js';
 import { busy, confirmDialog, dropdown, emptyState, toast, toastError } from '../ui.js';
 
 const STATUS_OPTIONS = [
@@ -146,4 +147,31 @@ export async function renderAdmin(app) {
     el('section', { class: 'card' }, el('div', { class: 'card-head' }, el('h2', {}, 'Пользователи'), el('div', { class: 'head-control' }, search)), usersBox)));
   await Promise.all([drawReports(), drawUsers()]);
   return () => clearTimeout(searchTimer);
+}
+
+export async function renderSupportInbox(app) {
+  const box = el('div', { class: 'card' });
+  const pageSize = 50;
+  let offset = 0;
+  let revision = 0;
+  async function draw() {
+    const current = ++revision;
+    const threads = await get(`/chat/admin/support?limit=${pageSize + 1}&offset=${offset}`);
+    if (current !== revision) return;
+    const rows = threads.slice(0, pageSize).map((t) => el('div', { class: 'list-item' },
+      el('div', { class: 'grow' }, el('b', {}, t.display_name || 'Без анкеты'), el('div', {}, el('code', {}, t.user_id)),
+        el('div', { class: 'muted ellipsis' }, t.last_message?.text)),
+      el('a', { class: 'btn ghost small', href: `#/admin/support/${t.user_id}` }, 'Открыть чат')));
+    const page = offset;
+    const pager = (label, step) => el('button', { type: 'button', class: 'btn ghost small',
+      onclick: () => { offset = Math.max(0, page + step); draw().catch(toastError); } }, label);
+    box.replaceChildren(rows.length ? el('div', { class: 'list' }, rows) : el('p', { class: 'muted' }, 'Обращений пока нет'),
+      el('div', { class: 'actions' }, offset ? pager('Назад', -pageSize) : null,
+        threads.length > pageSize ? pager('Далее', pageSize) : null));
+  }
+  app.replaceChildren(el('div', { class: 'page' }, el('div', { class: 'page-head' }, el('h1', {}, 'Чат поддержки')), box));
+  const off = onChatEvent((event) => { if (event.type === 'support' || event.type === 'connected') draw().catch(toastError); });
+  try { await draw(); } catch (err) { off(); throw err; }
+  const timer = setInterval(() => draw().catch(() => {}), 30000);
+  return () => { clearInterval(timer); off(); };
 }
