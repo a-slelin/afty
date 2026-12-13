@@ -6,6 +6,7 @@ from affinity_common import presence
 from affinity_common.errors import BadRequest, Conflict, Forbidden, NotFound
 from affinity_common.redis import rate_limit
 from redis.asyncio import Redis
+from sqlalchemy import func
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.clients.services import AuthClient, MatchInfo, MatchingClient, ProfileClient
@@ -45,7 +46,7 @@ class ChatService:
     async def _chat_for_user(self, chat_id: uuid.UUID, user_id: uuid.UUID) -> tuple[Chat, MatchInfo]:
         """Чат доступен, только если мэтч существует (проверка через matching-service) и пользователь в нём."""
         chat = await self.chats.get(chat_id)
-        if chat is None:
+        if chat is None or chat.match_id is None:
             raise NotFound("Чат не найден")
         match = await self.matching.get_match(chat.match_id)
         if match is None or not match.has(user_id):
@@ -55,13 +56,16 @@ class ChatService:
     def _status(self, ts: int | None) -> str:
         return presence.status_from_timestamp(ts, self.settings.app_timezone)
 
-    async def list_chats(self, user_id: uuid.UUID) -> list[ChatOut]:
+    async def list_chats(self, user_id: uuid.UUID, *, include_cleared: bool = False) -> list[ChatOut]:
         matches = await self.matching.user_matches(user_id)
         if not matches:
             return []
         chats = await self.chats.get_or_create_for_matches([m.id for m in matches])
         await self.session.commit()
         by_match = {m.id: m for m in matches}
+        if not include_cleared:
+            cutoffs = await self.chats.cutoffs(user_id, [c.id for c in chats])
+            chats = [c for c in chats if c.id not in cutoffs or (c.last_message_at and c.last_message_at > cutoffs[c.id])]
         partners = [by_match[c.match_id].partner_of(user_id) for c in chats]
         cards = await self.profiles.cards(partners, user_id)
         last = await self.chats.last_messages([c.id for c in chats])
@@ -96,26 +100,37 @@ class ChatService:
         partner_id = match.partner_of(user_id)
         cards = await self.profiles.cards([partner_id], user_id)
         last = await self.chats.last_messages([chat.id])
+        preview = last.get(chat.id)
+        cutoff = (await self.chats.cutoffs(user_id, [chat.id])).get(chat.id)
+        if preview and cutoff and preview.sent_at <= cutoff:
+            preview = None
         return ChatOut(
             id=chat.id,
             match_id=chat.match_id,
             status=chat.status,
-            last_message_at=chat.last_message_at,
+            last_message_at=preview.sent_at if preview else None,
             partner_id=partner_id,
             partner=cards.get(partner_id),
             partner_status=self._status(await presence.get_last_seen(self.redis, str(partner_id))),
-            last_message=MessageOut.model_validate(last[chat.id]) if chat.id in last else None,
+            last_message=MessageOut.model_validate(preview) if preview else None,
         )
 
     # --- сообщения ---
 
     async def history(
-        self, user_id: uuid.UUID, chat_id: uuid.UUID, before: datetime | None, limit: int
+        self, user_id: uuid.UUID, chat_id: uuid.UUID, before: datetime | None, limit: int, *, include_cleared: bool = False
     ) -> list[MessageOut]:
         await self._chat_for_user(chat_id, user_id)
-        return [MessageOut.model_validate(m) for m in await self.chats.messages(chat_id, before, limit)]
+        cutoffs = {} if include_cleared else await self.chats.cutoffs(user_id, [chat_id])
+        return [MessageOut.model_validate(m) for m in await self.chats.messages(chat_id, before, limit, cutoffs.get(chat_id))]
 
-    async def send(self, user_id: uuid.UUID, chat_id: uuid.UUID, text: str) -> MessageOut:
+    async def clear_chat(self, user_id: uuid.UUID, chat_id: uuid.UUID) -> None:
+        await self._chat_for_user(chat_id, user_id)
+        await self.chats.lock(chat_id)
+        await self.chats.clear(chat_id, user_id)
+        await self.session.commit()
+
+    async def _message_text(self, user_id: uuid.UUID, text: str) -> str:
         text = text.strip()
         if not text:
             raise BadRequest("Пустое сообщение")
@@ -127,14 +142,22 @@ class ChatService:
             self.settings.message_rate_limit,
             self.settings.message_rate_window_seconds,
         )
-        chat, match = await self._chat_for_user(chat_id, user_id)
-        if chat.status != CHAT_ACTIVE:
-            raise Conflict("Чат в архиве из-за долгой неактивности — доступен только для чтения")
-        message = Message(chat_id=chat.id, sender_id=user_id, text=text)
+        return text
+
+    async def _store_message(self, chat: Chat, sender: uuid.UUID, text: str) -> MessageOut:
+        message = Message(chat_id=chat.id, sender_id=sender, text=text, sent_at=func.clock_timestamp())
         await self.chats.add_message(message)
         chat.last_message_at = message.sent_at
         await self.session.commit()
-        out = MessageOut.model_validate(message)
+        return MessageOut.model_validate(message)
+
+    async def send(self, user_id: uuid.UUID, chat_id: uuid.UUID, text: str) -> MessageOut:
+        text = await self._message_text(user_id, text)
+        _, match = await self._chat_for_user(chat_id, user_id)
+        chat = await self.chats.lock(chat_id)
+        if chat.status != CHAT_ACTIVE:
+            raise Conflict("Чат в архиве из-за долгой неактивности — доступен только для чтения")
+        out = await self._store_message(chat, user_id, text)
         await self.redis.delete(typing_key(chat.id, user_id))
         await self.events.publish(
             [match.user_a, match.user_b], {"type": "message", "chat_id": str(chat.id), "message": out.model_dump()}

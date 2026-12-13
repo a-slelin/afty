@@ -26,6 +26,12 @@ async def get_chat(chat_id: uuid.UUID, user: CurrentUserDep, service: ChatServic
     return await service.get_chat(uuid.UUID(user.id), chat_id)
 
 
+@router.delete("/chats/{chat_id}", status_code=204)
+async def clear_chat(chat_id: uuid.UUID, user: CurrentUserDep, service: ChatServiceDep) -> Response:
+    await service.clear_chat(uuid.UUID(user.id), chat_id)
+    return Response(status_code=204)
+
+
 @router.get("/chats/{chat_id}/messages", response_model=list[MessageOut])
 async def history(
     chat_id: uuid.UUID,

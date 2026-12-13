@@ -1,12 +1,13 @@
 import uuid
 from datetime import datetime
 
+from affinity_common.errors import NotFound
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Chat, Message, Report
-from app.models.chat import CHAT_ACTIVE, CHAT_ARCHIVED, REPORT_OPEN
+from app.models.chat import CHAT_ACTIVE, CHAT_ARCHIVED, REPORT_OPEN, ClearedChat
 
 
 class ChatRepository:
@@ -15,6 +16,24 @@ class ChatRepository:
 
     async def get(self, chat_id: uuid.UUID) -> Chat | None:
         return await self.session.get(Chat, chat_id)
+
+    async def cutoffs(self, user_id: uuid.UUID, chat_ids: list[uuid.UUID]) -> dict[uuid.UUID, datetime]:
+        rows = await self.session.execute(select(ClearedChat.chat_id, ClearedChat.cleared_at).where(
+            ClearedChat.user_id == user_id, ClearedChat.chat_id.in_(chat_ids)
+        ))
+        return dict(rows.all())
+
+    async def clear(self, chat_id: uuid.UUID, user_id: uuid.UUID) -> None:
+        cutoff = func.clock_timestamp()
+        await self.session.execute(insert(ClearedChat).values(
+            chat_id=chat_id, user_id=user_id, cleared_at=cutoff
+        ).on_conflict_do_update(index_elements=["chat_id", "user_id"], set_={"cleared_at": cutoff}))
+
+    async def lock(self, chat_id: uuid.UUID) -> Chat:
+        chat = await self.session.get(Chat, chat_id, with_for_update=True, populate_existing=True)
+        if chat is None:
+            raise NotFound("Чат не найден")
+        return chat
 
     async def get_or_create_for_matches(self, match_ids: list[uuid.UUID]) -> list[Chat]:
         if not match_ids:
@@ -31,8 +50,10 @@ class ChatRepository:
         await self.session.flush()
         await self.session.refresh(message)
 
-    async def messages(self, chat_id: uuid.UUID, before: datetime | None, limit: int) -> list[Message]:
+    async def messages(self, chat_id: uuid.UUID, before: datetime | None, limit: int, after: datetime | None = None) -> list[Message]:
         query = select(Message).where(Message.chat_id == chat_id)
+        if after is not None:
+            query = query.where(Message.sent_at > after)
         if before is not None:
             query = query.where(Message.sent_at < before)
         rows = list(await self.session.scalars(query.order_by(Message.sent_at.desc()).limit(limit)))
@@ -55,6 +76,7 @@ class ChatRepository:
             update(Chat)
             .where(
                 Chat.status == CHAT_ACTIVE,
+                Chat.match_id.is_not(None),
                 func.coalesce(Chat.last_message_at, Chat.created_at) < threshold,
             )
             .values(status=CHAT_ARCHIVED)

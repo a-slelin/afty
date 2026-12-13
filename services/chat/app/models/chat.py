@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Index, String, Text, func
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -17,11 +17,23 @@ class Chat(Base):
     __tablename__ = "chats"
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
-    # Ссылка на matching.matches.id по значению
-    match_id: Mapped[uuid.UUID] = mapped_column(unique=True, nullable=False)
+    __table_args__ = (CheckConstraint(
+        "(match_id IS NULL) <> (support_user_id IS NULL)", name="ck_chat_kind"
+    ),)
+    # У обычного диалога есть мэтч, у диалога поддержки — владелец обращения.
+    support_user_id: Mapped[uuid.UUID | None] = mapped_column(unique=True)
+    match_id: Mapped[uuid.UUID | None] = mapped_column(unique=True)
     status: Mapped[str] = mapped_column(String(16), nullable=False, default=CHAT_ACTIVE, server_default=CHAT_ACTIVE)
     last_message_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class ClearedChat(Base):
+    __tablename__ = "cleared_chats"
+
+    chat_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("chats.id", ondelete="CASCADE"), primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    cleared_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 class Message(Base):

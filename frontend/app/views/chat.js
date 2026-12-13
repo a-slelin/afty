@@ -1,6 +1,6 @@
-import { get, post, session } from '../api.js';
+import { del, get, post, session } from '../api.js';
 import { el, formatClock, formatDay, formatTime, icon, PRESENCE } from '../dom.js';
-import { busy, emptyState, errorBox, toastError } from '../ui.js';
+import { busy, confirmDialog, emptyState, errorBox, toastError } from '../ui.js';
 import { onChatEvent, sendChatEvent } from '../socket.js';
 import { blockDialog, reportDialog } from './actions.js';
 import { avatar, profileName } from './cards.js';
@@ -188,6 +188,16 @@ export async function renderChat(app, chatId) {
         type: 'button', class: 'icon-btn', title: 'Пожаловаться', 'aria-label': 'Пожаловаться', testid: 'chat-report',
         onclick: () => reportDialog(chat.partner_id, partnerName),
       }, icon('flag', { size: 19 })),
+      el('button', {
+        type: 'button', class: 'icon-btn danger-text', title: 'Удалить у себя', 'aria-label': 'Удалить у себя', testid: 'chat-delete',
+        onclick: (e) => busy(e.currentTarget, async () => {
+          if (!await confirmDialog({
+            title: 'Удалить переписку у себя?', danger: true, confirmText: 'Удалить у себя',
+            text: 'У собеседника останется вся история. У вас чат появится снова с новым сообщением.',
+          })) return;
+          try { await del(`/chat/chats/${chatId}`); location.hash = '#/chats'; } catch (err) { toastError(err); }
+        }),
+      }, icon('trash', { size: 19 })),
       el('button', {
         type: 'button', class: 'icon-btn danger-text', title: 'Заблокировать', 'aria-label': 'Заблокировать', testid: 'chat-block',
         onclick: async () => { if (await blockDialog(chat.partner_id, partnerName)) location.hash = '#/chats'; },
