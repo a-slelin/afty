@@ -5,9 +5,12 @@
   {"type": "typing",  "chat_id": "..."}
   {"type": "ping"}
 Сервер -> клиент:
-  {"type": "message", "chat_id": "...", "message": {...}}
+  {"type": "message", "chat_id": "...", "message": {...}, "sender_name": "..."}
   {"type": "typing",  "chat_id": "...", "user_id": "...", "ttl": 5}
-  {"type": "support", "user_id": "..."}
+  {"type": "read_receipt", "chat_id": "...", "reader_id": "...", "receipt": {"id": "...", "sent_at": "..."}}
+  {"type": "support_read_receipt", "user_id": "...", "reader_role": "user|admin", "receipt": {...}}
+  {"type": "support", "user_id": "...", "message_id": "...", "sender_id": "..."}
+  {"type": "like"} | {"type": "match"} | {"type": "read"} | {"type": "matching_changed"} | {"type": "likes_seen"}
   {"type": "pong"} | {"type": "error", "detail": "...", "request": {...}}
 """
 

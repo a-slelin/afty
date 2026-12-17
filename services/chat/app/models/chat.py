@@ -36,6 +36,15 @@ class ClearedChat(Base):
     cleared_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
+class ReadReceipt(Base):
+    __tablename__ = "read_receipts"
+
+    chat_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("chats.id", ondelete="CASCADE"), primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    last_read_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_read_message_id: Mapped[uuid.UUID] = mapped_column(nullable=False)
+
+
 class Message(Base):
     __tablename__ = "messages"
     __table_args__ = (Index("ix_messages_chat_sent", "chat_id", "sent_at"),)

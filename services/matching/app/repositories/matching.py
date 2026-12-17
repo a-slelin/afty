@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import and_, delete, func, or_, select
+from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -49,21 +49,30 @@ class MatchingRepository:
     async def delete_skip(self, from_user: uuid.UUID, to_user: uuid.UUID) -> None:
         await self.session.execute(delete(Skip).where(Skip.from_user == from_user, Skip.to_user == to_user))
 
-    async def incoming_super_likes(self, user_id: uuid.UUID, skipped_after: datetime) -> list[Like]:
-        """Супер-лайки мне, на которые я ещё не ответил (ни лайком, ни недавним пропуском)."""
+    async def incoming_likes(self, user_id: uuid.UUID, skipped_after: datetime, *, super_only: bool = False) -> list[Like]:
+        """Лайки мне, на которые я ещё не ответил (ни лайком, ни недавним пропуском)."""
         my_likes = select(Like.to_user).where(Like.from_user == user_id)
         my_skips = select(Skip.to_user).where(Skip.from_user == user_id, Skip.created_at > skipped_after)
         query = (
             select(Like)
             .where(
                 Like.to_user == user_id,
-                Like.is_super.is_(True),
                 Like.from_user.not_in(my_likes),
                 Like.from_user.not_in(my_skips),
             )
-            .order_by(Like.created_at.desc())
+            .order_by(Like.is_super.desc(), Like.created_at.desc(), Like.id.desc())
         )
+        if super_only:
+            query = query.where(Like.is_super.is_(True))
         return list(await self.session.scalars(query))
+
+    async def mark_likes_seen(self, user_id: uuid.UUID, ids: list[uuid.UUID]) -> None:
+        if ids:
+            await self.session.execute(
+                update(Like)
+                .where(Like.to_user == user_id, Like.id.in_(ids), Like.seen_at.is_(None))
+                .values(seen_at=func.clock_timestamp())
+            )
 
     async def get_match_between(self, a: uuid.UUID, b: uuid.UUID) -> Match | None:
         user_a, user_b = ordered_pair(a, b)

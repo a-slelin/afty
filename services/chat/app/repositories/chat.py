@@ -2,12 +2,12 @@ import uuid
 from datetime import datetime
 
 from affinity_common.errors import NotFound
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import and_, delete, func, or_, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Chat, Message, Report
-from app.models.chat import CHAT_ACTIVE, CHAT_ARCHIVED, REPORT_OPEN, ClearedChat
+from app.models.chat import CHAT_ACTIVE, CHAT_ARCHIVED, REPORT_OPEN, ClearedChat, ReadReceipt
 
 
 class ChatRepository:
@@ -42,6 +42,66 @@ class ChatRepository:
             chat_id=chat_id, user_id=user_id, cleared_at=cutoff
         ).on_conflict_do_update(index_elements=["chat_id", "user_id"], set_={"cleared_at": cutoff}))
 
+    async def support_id(self, owner: uuid.UUID) -> uuid.UUID | None:
+        return await self.session.scalar(select(Chat.id).where(Chat.support_user_id == owner))
+
+    async def unread_counts(self, user_id: uuid.UUID, chat_ids: list[uuid.UUID]) -> dict[uuid.UUID, int]:
+        if not chat_ids:
+            return {}
+        receipts = (await self.session.scalars(
+            select(ReadReceipt).where(
+                ReadReceipt.chat_id.in_(chat_ids), ReadReceipt.user_id.in_([user_id, uuid.UUID(int=0)])
+            )
+        )).all()
+        boundaries = {}
+        for receipt in receipts:
+            key = (receipt.last_read_at, receipt.last_read_message_id)
+            if receipt.chat_id not in boundaries or key > boundaries[receipt.chat_id]:
+                boundaries[receipt.chat_id] = key
+        cutoffs = await self.cutoffs(user_id, chat_ids)
+        filters = []
+        for chat_id in chat_ids:
+            criteria = [Message.chat_id == chat_id]
+            if chat_id in boundaries:
+                criteria.append(tuple_(Message.sent_at, Message.id) > boundaries[chat_id])
+            if chat_id in cutoffs:
+                criteria.append(Message.sent_at > cutoffs[chat_id])
+            filters.append(and_(*criteria))
+        rows = await self.session.execute(
+            select(Message.chat_id, func.count())
+            .where(Message.sender_id != user_id, or_(*filters))
+            .group_by(Message.chat_id)
+        )
+        return dict(rows.all())
+
+    async def read_boundary(self, chat_id: uuid.UUID, user_id: uuid.UUID) -> tuple[datetime, uuid.UUID] | None:
+        row = (await self.session.execute(select(ReadReceipt.last_read_at, ReadReceipt.last_read_message_id).where(
+            ReadReceipt.chat_id == chat_id, ReadReceipt.user_id == user_id
+        ))).one_or_none()
+        return (row[0], row[1]) if row else None
+
+    async def mark_read(self, chat_id: uuid.UUID, user_id: uuid.UUID, message_id: uuid.UUID) -> tuple[datetime, uuid.UUID] | None:
+        message = await self.session.get(Message, message_id)
+        if message is None or message.chat_id != chat_id:
+            raise NotFound("Сообщение не найдено")
+        stmt = insert(ReadReceipt).values(
+            chat_id=chat_id, user_id=user_id,
+            last_read_at=message.sent_at, last_read_message_id=message.id,
+        )
+        result = await self.session.execute(
+            stmt.on_conflict_do_update(
+                index_elements=["chat_id", "user_id"],
+                set_={
+                    "last_read_at": stmt.excluded.last_read_at,
+                    "last_read_message_id": stmt.excluded.last_read_message_id,
+                },
+                where=tuple_(ReadReceipt.last_read_at, ReadReceipt.last_read_message_id)
+                < tuple_(stmt.excluded.last_read_at, stmt.excluded.last_read_message_id),
+            ).returning(ReadReceipt.last_read_at, ReadReceipt.last_read_message_id)
+        )
+        row = result.one_or_none()
+        return (row[0], row[1]) if row else None
+
     async def lock(self, chat_id: uuid.UUID) -> Chat:
         chat = await self.session.get(Chat, chat_id, with_for_update=True, populate_existing=True)
         if chat is None:
@@ -59,6 +119,8 @@ class ChatRepository:
         return await self.for_matches(match_ids)
 
     async def for_matches(self, match_ids: list[uuid.UUID]) -> list[Chat]:
+        if not match_ids:
+            return []
         return list(await self.session.scalars(select(Chat).where(Chat.match_id.in_(match_ids))))
 
     async def add_message(self, message: Message) -> None:
@@ -69,26 +131,28 @@ class ChatRepository:
     async def messages(
         self, chat_id: uuid.UUID, before: datetime | None, limit: int,
         cutoff: datetime | None = None, after: datetime | None = None,
+        before_id: uuid.UUID | None = None, after_id: uuid.UUID | None = None,
     ) -> list[Message]:
         query = select(Message).where(Message.chat_id == chat_id)
         if cutoff is not None:
             query = query.where(Message.sent_at > cutoff)
         if before is not None:
-            query = query.where(Message.sent_at < before)
+            query = query.where(tuple_(Message.sent_at, Message.id) < (before, before_id) if before_id else Message.sent_at < before)
         if after is not None:
-            query = query.where(Message.sent_at > after).order_by(Message.sent_at)
+            query = query.where(tuple_(Message.sent_at, Message.id) > (after, after_id) if after_id else Message.sent_at > after).order_by(Message.sent_at, Message.id)
             return list(await self.session.scalars(query.limit(limit)))
-        rows = list(await self.session.scalars(query.order_by(Message.sent_at.desc()).limit(limit)))
+        rows = list(await self.session.scalars(query.order_by(Message.sent_at.desc(), Message.id.desc()).limit(limit)))
         rows.reverse()  # старые сверху
         return rows
 
     async def support_messages(
-        self, owner: uuid.UUID, before: datetime | None, after: datetime | None, limit: int
+        self, owner: uuid.UUID, before: datetime | None, after: datetime | None, limit: int,
+        before_id: uuid.UUID | None = None, after_id: uuid.UUID | None = None,
     ) -> list[Message]:
         chat_id = await self.session.scalar(select(Chat.id).where(Chat.support_user_id == owner))
         if chat_id is None:
             return []
-        return await self.messages(chat_id, before, limit, after=after)
+        return await self.messages(chat_id, before, limit, after=after, before_id=before_id, after_id=after_id)
 
     async def last_messages(self, chat_ids: list[uuid.UUID]) -> dict[uuid.UUID, Message]:
         if not chat_ids:
@@ -97,7 +161,7 @@ class ChatRepository:
             select(Message)
             .where(Message.chat_id.in_(chat_ids))
             .distinct(Message.chat_id)
-            .order_by(Message.chat_id, Message.sent_at.desc())
+            .order_by(Message.chat_id, Message.sent_at.desc(), Message.id.desc())
         )
         return {m.chat_id: m for m in await self.session.scalars(query)}
 
@@ -118,6 +182,7 @@ class ChatRepository:
             await self.session.execute(delete(Chat).where(Chat.match_id.in_(match_ids)))
 
     async def delete_messages_by_sender(self, sender_id: uuid.UUID) -> None:
+        await self.session.execute(delete(ReadReceipt).where(ReadReceipt.user_id == sender_id))
         await self.session.execute(delete(Message).where(Message.sender_id == sender_id))
 
 

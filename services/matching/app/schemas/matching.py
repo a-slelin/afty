@@ -17,6 +17,7 @@ class Card(BaseModel):
     looking_for: list[str] = []
     photos: list[str]
     compatibility: int | None = None
+    is_hidden: bool = False
 
 
 class FeedCard(Card):
@@ -48,6 +49,20 @@ class SuperLikeOut(BaseModel):
     message: str | None
     created_at: datetime
 
+class IncomingLikeOut(SuperLikeOut):
+    id: uuid.UUID
+    is_super: bool
+    seen_at: datetime | None
+
+
+class SeenLikesRequest(BaseModel):
+    ids: list[uuid.UUID] = Field(max_length=1000)
+
+
+class SkipResult(BaseModel):
+    missed_match: bool
+
+
 class Limits(BaseModel):
     likes_limit: int
     likes_left: int
@@ -77,3 +92,4 @@ class InternalMatch(BaseModel):
     user_a: uuid.UUID
     user_b: uuid.UUID
     created_at: datetime
+    blocked: bool = False

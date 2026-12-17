@@ -4,7 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-PresenceStatus = Literal["today", "yesterday", "long_ago"]
+PresenceStatus = Literal["online", "today", "yesterday", "long_ago"]
 
 
 class Card(BaseModel):
@@ -34,16 +34,29 @@ class SendMessage(BaseModel):
     text: str = Field(min_length=1, max_length=2000)
 
 
+class ReadRequest(BaseModel):
+    message_id: uuid.UUID
+
+
+class ReadBoundary(BaseModel):
+    # Та же пара сортировки, что у сообщений и курсоров истории.
+    id: uuid.UUID
+    sent_at: datetime
+
+
 class ChatOut(BaseModel):
     id: uuid.UUID
     match_id: uuid.UUID
     status: str
     last_message_at: datetime | None
+    created_at: datetime
+    unread_count: int = 0
     partner_id: uuid.UUID
     partner: Card | None
-    # «был в сети»: сегодня / вчера / давно
     partner_status: PresenceStatus
+    partner_last_seen_at: datetime | None = None
     last_message: MessageOut | None = None
+    partner_read: ReadBoundary | None = None
 
 
 class SupportThread(BaseModel):

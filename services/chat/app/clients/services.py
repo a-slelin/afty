@@ -1,4 +1,5 @@
 import uuid
+from datetime import datetime
 from dataclasses import dataclass
 
 from affinity_common.http import InternalClient
@@ -11,6 +12,8 @@ class MatchInfo:
     id: uuid.UUID
     user_a: uuid.UUID
     user_b: uuid.UUID
+    created_at: datetime
+    blocked: bool = False
 
     def has(self, user_id: uuid.UUID) -> bool:
         return user_id in (self.user_a, self.user_b)
@@ -20,7 +23,8 @@ class MatchInfo:
 
 
 def _match(data: dict) -> MatchInfo:
-    return MatchInfo(id=uuid.UUID(data["id"]), user_a=uuid.UUID(data["user_a"]), user_b=uuid.UUID(data["user_b"]))
+    return MatchInfo(id=uuid.UUID(data["id"]), user_a=uuid.UUID(data["user_a"]), user_b=uuid.UUID(data["user_b"]),
+                     created_at=datetime.fromisoformat(data["created_at"]), blocked=data.get("blocked", False))
 
 
 class MatchingClient:
@@ -30,6 +34,10 @@ class MatchingClient:
     async def get_match(self, match_id: uuid.UUID) -> MatchInfo | None:
         data = await self._client.request("GET", f"/internal/matches/{match_id}", allow_404=True)
         return _match(data) if data else None
+
+    async def is_blocked_between(self, a: uuid.UUID, b: uuid.UUID) -> bool:
+        data = await self._client.request("GET", "/internal/blocks/between", params={"a": str(a), "b": str(b)})
+        return data["blocked"]
 
     async def user_matches(self, user_id: uuid.UUID) -> list[MatchInfo]:
         data = await self._client.request("GET", f"/internal/users/{user_id}/matches")

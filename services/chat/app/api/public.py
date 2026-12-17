@@ -4,7 +4,10 @@ from datetime import datetime
 from fastapi import APIRouter, Query, Response, status
 
 from app.deps import ChatServiceDep, CurrentUserDep
-from app.schemas.chat import ChatOut, MessageOut, PresenceOut, ReportOut, ReportRequest, SendMessage, TypingOut
+from app.schemas.chat import (
+    ChatOut, MessageOut, PresenceOut, ReportOut, ReportRequest, SendMessage, TypingOut,
+    ReadRequest, ReadBoundary,
+)
 
 router = APIRouter(prefix="/chat", tags=["chat"])
 
@@ -39,10 +42,13 @@ async def history(
     service: ChatServiceDep,
     before: datetime | None = None,
     after: datetime | None = None,
+    before_id: uuid.UUID | None = None,
+    after_id: uuid.UUID | None = None,
     limit: int = Query(default=50, ge=1, le=200),
 ) -> list[MessageOut]:
     """История сообщений (старые сверху). Для подгрузки — before = sent_at самого старого."""
-    return await service.history(uuid.UUID(user.id), chat_id, before, limit, after=after)
+    return await service.history(uuid.UUID(user.id), chat_id, before, limit, after=after,
+                                 before_id=before_id, after_id=after_id)
 
 
 @router.post("/chats/{chat_id}/messages", response_model=MessageOut, status_code=status.HTTP_201_CREATED)
@@ -64,9 +70,9 @@ async def is_typing(chat_id: uuid.UUID, user: CurrentUserDep, service: ChatServi
 
 
 @router.get("/presence/{user_id}", response_model=PresenceOut)
-async def get_presence(user_id: uuid.UUID, _: CurrentUserDep, service: ChatServiceDep) -> PresenceOut:
-    """Статус «был в сети»: today / yesterday / long_ago."""
-    return await service.presence(user_id)
+async def get_presence(user_id: uuid.UUID, user: CurrentUserDep, service: ChatServiceDep) -> PresenceOut:
+    """Онлайн и последняя активность доступного собеседника."""
+    return await service.presence(uuid.UUID(user.id), user_id)
 
 
 @router.post("/reports", response_model=ReportOut, status_code=status.HTTP_201_CREATED)
@@ -76,11 +82,39 @@ async def report(data: ReportRequest, user: CurrentUserDep, service: ChatService
 
 @router.get("/support/messages")
 async def support_messages(user: CurrentUserDep, service: ChatServiceDep, before: datetime | None = None,
-                           after: datetime | None = None, limit: int = Query(50, ge=1, le=200)) -> list[MessageOut]:
-    return await service.support_history(uuid.UUID(user.id), before, after, limit)
+                           after: datetime | None = None, limit: int = Query(50, ge=1, le=200),
+                           before_id: uuid.UUID | None = None, after_id: uuid.UUID | None = None) -> list[MessageOut]:
+    return await service.support_history(uuid.UUID(user.id), before, after, limit, before_id, after_id)
 
 
 @router.post("/support/messages", status_code=201)
 async def send_support(data: SendMessage, user: CurrentUserDep, service: ChatServiceDep) -> MessageOut:
     owner = uuid.UUID(user.id)
     return await service.support_send(owner, owner, data.text)
+
+
+@router.post("/chats/{chat_id}/read", status_code=204)
+async def mark_read(chat_id: uuid.UUID, data: ReadRequest, user: CurrentUserDep, service: ChatServiceDep) -> Response:
+    await service.mark_read(uuid.UUID(user.id), data.message_id, chat_id)
+    return Response(status_code=204)
+
+
+@router.get("/support/read", response_model=ReadBoundary | None)
+async def support_read_boundary(user: CurrentUserDep, service: ChatServiceDep) -> ReadBoundary | None:
+    return await service.support_read_boundary(uuid.UUID(user.id))
+
+
+@router.post("/support/read", status_code=204)
+async def mark_support_read(data: ReadRequest, user: CurrentUserDep, service: ChatServiceDep) -> Response:
+    await service.mark_read(uuid.UUID(user.id), data.message_id)
+    return Response(status_code=204)
+
+
+@router.get("/support/unread")
+async def support_unread(user: CurrentUserDep, service: ChatServiceDep) -> dict[str, int]:
+    return {"unread_count": await service.support_unread(uuid.UUID(user.id))}
+
+
+@router.get("/unread")
+async def total_unread(user: CurrentUserDep, service: ChatServiceDep) -> dict[str, int]:
+    return {"unread_count": await service.total_unread(uuid.UUID(user.id))}

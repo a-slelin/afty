@@ -15,6 +15,7 @@ class Like(Base):
     from_user: Mapped[uuid.UUID] = mapped_column(nullable=False)
     to_user: Mapped[uuid.UUID] = mapped_column(nullable=False, index=True)
     is_super: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # Заполняется только при is_super = true
     message: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
@@ -44,7 +45,7 @@ class Skip(Base):
 
 
 class Block(Base):
-    """Блокировка пользователя пользователем: пропадает из ленты, мэтч удаляется."""
+    """Блокировка пользователя пользователем: пропадает из ленты, общение ограничено."""
 
     __tablename__ = "blocks"
 

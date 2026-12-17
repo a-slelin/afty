@@ -2,10 +2,13 @@ import uuid
 from datetime import datetime
 from typing import Literal
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Response
 
 from app.deps import AdminDep, ChatServiceDep, DebugDep
-from app.schemas.chat import ArchiveResult, Card, ChatOut, MessageOut, ReportOut, SendMessage, SupportThread
+from app.schemas.chat import (
+    ArchiveResult, Card, ChatOut, MessageOut, ReportOut, SendMessage, SupportThread, ReadRequest,
+    ReadBoundary,
+)
 
 router = APIRouter(prefix="/chat/admin", tags=["admin"])
 
@@ -49,8 +52,9 @@ async def chats(user_id: uuid.UUID, _: AdminDep, service: ChatServiceDep) -> lis
 
 @router.get("/users/{user_id}/chats/{chat_id}/messages")
 async def messages(user_id: uuid.UUID, chat_id: uuid.UUID, _: AdminDep, service: ChatServiceDep,
-                   before: datetime | None = None, limit: int = Query(50, ge=1, le=200)) -> list[MessageOut]:
-    return await service.history(user_id, chat_id, before, limit, include_cleared=True)
+                   before: datetime | None = None, limit: int = Query(50, ge=1, le=200),
+                   before_id: uuid.UUID | None = None) -> list[MessageOut]:
+    return await service.history(user_id, chat_id, before, limit, include_cleared=True, before_id=before_id)
 
 
 @router.get("/support")
@@ -62,8 +66,20 @@ async def support_inbox(_: AdminDep, service: ChatServiceDep, limit: int = Query
 @router.get("/support/{user_id}/messages")
 async def support_history(user_id: uuid.UUID, _: AdminDep, service: ChatServiceDep,
                           before: datetime | None = None, after: datetime | None = None,
-                          limit: int = Query(50, ge=1, le=200)) -> list[MessageOut]:
-    return await service.support_history(user_id, before, after, limit)
+                          limit: int = Query(50, ge=1, le=200), before_id: uuid.UUID | None = None,
+                          after_id: uuid.UUID | None = None) -> list[MessageOut]:
+    return await service.support_history(user_id, before, after, limit, before_id, after_id)
+
+
+@router.get("/support/{user_id}/read", response_model=ReadBoundary | None)
+async def support_read_boundary(user_id: uuid.UUID, _: AdminDep, service: ChatServiceDep) -> ReadBoundary | None:
+    return await service.support_read_boundary(user_id, admin=True)
+
+
+@router.post("/support/{user_id}/read", status_code=204)
+async def mark_support_read(user_id: uuid.UUID, data: ReadRequest, _: AdminDep, service: ChatServiceDep) -> Response:
+    await service.mark_support_admin_read(user_id, data.message_id)
+    return Response(status_code=204)
 
 
 @router.post("/support/{user_id}/messages", status_code=201)
