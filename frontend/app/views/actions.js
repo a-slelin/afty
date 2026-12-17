@@ -150,7 +150,7 @@ export async function blockDialog(userId, name = 'Пользователь') {
   const ok = await confirmDialog({
     danger: true, iconName: 'ban', testid: 'block-modal',
     title: `Заблокировать аккаунт «${name}»?`,
-    text: 'Мэтч и переписка будут удалены, вы перестанете видеть друг друга в ленте. Разблокировать можно в разделе «Анкета».',
+    text: 'Вы перестанете видеть друг друга в ленте и не сможете переписываться. Мэтч и история сохранятся. Разблокировать можно в разделе «Анкета».',
     confirmText: 'Заблокировать',
   });
   if (!ok) return false;

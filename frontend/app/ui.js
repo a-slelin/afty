@@ -4,12 +4,12 @@ import { el, icon } from './dom.js';
 
 // --- Уведомления (тосты) ---
 
-const TOAST_ICONS = { success: 'check', error: 'alert', info: 'info', match: 'heart', super: 'star' };
+const TOAST_ICONS = { success: 'check', error: 'alert', info: 'info', match: 'heart', super: 'star', 'incoming-super': 'star' };
 
-export function toast(text, kind = 'success', { timeout } = {}) {
+export function toast(text, kind = 'success', { timeout, href } = {}) {
   const box = document.getElementById('toasts');
   if (!box) return null;
-  const node = el('div', { class: `toast ${kind}`, testid: 'toast', role: kind === 'error' ? 'alert' : 'status' },
+  const node = el(href ? 'a' : 'div', { href, class: `toast ${kind}`, testid: 'toast', role: href ? null : kind === 'error' ? 'alert' : 'status' },
     icon(TOAST_ICONS[kind] || 'info', { size: 18 }), el('span', {}, text));
   const close = () => {
     node.classList.add('leaving');

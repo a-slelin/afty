@@ -1,7 +1,7 @@
 import { ApiError, get, post } from '../api.js';
 import { daysText, el, icon } from '../dom.js';
 import { emptyState, loader, toast, toastError } from '../ui.js';
-import { blockDialog, limitReachedDialog, matchDialog, reportDialog, superLikeDialog } from './actions.js';
+import { blockDialog, limitReachedDialog, reportDialog, superLikeDialog } from './actions.js';
 import { profileCard } from './cards.js';
 import { openFiltersDialog } from './filters.js';
 
@@ -14,6 +14,14 @@ export async function renderFeed(app) {
   const likePill = el('span', { class: 'pill like', title: 'Лайков осталось сегодня', testid: 'likes-left' });
   const superPill = el('span', { class: 'pill super', title: 'Супер-лайков осталось сегодня', testid: 'super-left' });
   const slot = el('div', { class: 'deck', testid: 'deck' }, loader());
+  const missedNotice = el('div', { class: 'missed-match', role: 'status', hidden: true, testid: 'missed-match' });
+  let missedTimer;
+  function showMissedMatch() {
+    clearTimeout(missedTimer);
+    missedNotice.replaceChildren(icon('heart', { size: 18 }), el('div', {}, el('b', {}, 'Вы пропустили мэтч'), el('p', {}, 'Этот человек уже поставил вам лайк.')));
+    missedNotice.hidden = false;
+    missedTimer = setTimeout(() => { missedNotice.hidden = true; }, 5500);
+  }
   const hint = el('p', { class: 'feed-hint muted' });
 
   function paintLimits() {
@@ -125,11 +133,13 @@ export async function renderFeed(app) {
     slot.classList.add('busy');
     try {
       if (kind === 'skip') {
-        await post('/matching/skips', { to_user: card.user_id });
+        const result = await post('/matching/skips', { to_user: card.user_id });
+        if (result?.missed_match && alive) showMissedMatch();
       } else {
         const result = await post('/matching/likes', body);
         if (kind === 'super') toast(`Супер-лайк отправлен — ${card.display_name} увидит ваше сообщение`, 'super');
-        if (result.matched) matchDialog(card, result.match);
+        if (result.matched) toast(`У вас новый мэтч: ${card.display_name}!`, 'match', { href: '#/matches', timeout: 6500 });
+        else if (kind === 'like') toast('Лайк отправлен');
         loadLimits();
       }
       slot.firstElementChild?.classList.add(kind === 'skip' ? 'leave-left' : 'leave-right');
@@ -177,11 +187,12 @@ export async function renderFeed(app) {
       el('h1', {}, 'Лента'),
       el('div', { class: 'limits' }, likePill, superPill),
       filtersBtn),
-    slot, hint));
+    el('div', { class: 'feed-deck-wrap' }, missedNotice, slot), hint));
   await Promise.all([loadLimits(), loadMore()]);
 
   return () => {
     alive = false;
+    clearTimeout(missedTimer);
     document.removeEventListener('keydown', onKey);
     document.removeEventListener('click', onDocClick);
   };

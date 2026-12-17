@@ -336,7 +336,7 @@ function privacyCard(profile, blocks) {
       unblock.addEventListener('click', async () => {
         const ok = await confirmDialog({
           kind: 'info', iconName: 'ban', title: 'Разблокировать?', testid: 'unblock-modal',
-          text: `${b.user ? b.user.display_name : 'Пользователь'} снова сможет видеть вашу анкету в ленте. Прежние мэтч и переписка не восстановятся.`,
+          text: `${b.user ? b.user.display_name : 'Пользователь'} снова сможет видеть вашу анкету в ленте. Сохранённые мэтч и переписка снова станут доступны, если второй пользователь вас не заблокировал.`,
           confirmText: 'Разблокировать',
         });
         if (!ok) return;

@@ -24,6 +24,7 @@ const ICONS = {
   x: '<path d="M18 6 6 18M6 6l12 12"/>',
   star: '<path d="m12 2 3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/>',
   sliders: '<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/>',
+  headset: '<path d="M3 14v-3a9 9 0 0 1 18 0v3M21 15v2a4 4 0 0 1-4 4h-4"/><rect x="3" y="12" width="4" height="6" rx="2"/><rect x="17" y="12" width="4" height="6" rx="2"/>',
   message: '<path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/>',
   user: '<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
   users: '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>',
@@ -39,6 +40,7 @@ const ICONS = {
   chevronLeft: '<path d="m15 18-6-6 6-6"/>',
   chevronRight: '<path d="m9 18 6-6-6-6"/>',
   check: '<path d="M20 6 9 17l-5-5"/>',
+  checkDouble: '<path d="m18 6-9 10-5-5M22 10l-8 9-2-2"/>',
   camera: '<path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/>',
@@ -72,12 +74,33 @@ export function formValues(form) {
   return Object.fromEntries(new FormData(form).entries());
 }
 
-export function presenceText(status, gender) {
-  const when = { today: 'сегодня', yesterday: 'вчера', long_ago: 'давно' }[status] || 'давно';
-  if (gender === 'male' || gender === 'female') {
-    return `${gender === 'female' ? 'была' : 'был'} в сети ${when}`;
+function pluralRu(n, forms) {
+  const last = n % 10, tens = n % 100;
+  return forms[tens >= 11 && tens <= 14 ? 2 : last === 1 ? 0 : last >= 2 && last <= 4 ? 1 : 2];
+}
+
+export function presenceText(status, gender, lastSeenAt, now = new Date()) {
+  if (status === 'online') return 'В сети';
+  const seen = lastSeenAt ? new Date(lastSeenAt) : null;
+  let when = { today: 'сегодня', yesterday: 'вчера', long_ago: 'давно' }[status] || 'давно';
+  if (seen && Number.isFinite(seen.getTime())) {
+    const minutes = Math.max(0, Math.floor((now - seen) / 60000));
+    const hours = Math.floor(minutes / 60);
+    const clock = seen.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+    const yesterday = new Date(now);
+    yesterday.setDate(yesterday.getDate() - 1);
+    if (minutes < 1) when = 'только что';
+    else if (minutes < 60) when = `${minutes} ${pluralRu(minutes, ['минуту', 'минуты', 'минут'])} назад`;
+    else if (hours < 3) when = `${hours} ${pluralRu(hours, ['час', 'часа', 'часов'])} назад`;
+    else if (seen.toDateString() === now.toDateString()) when = `сегодня в ${clock}`;
+    else if (seen.toDateString() === yesterday.toDateString()) when = `вчера в ${clock}`;
+    else {
+      const date = seen.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', ...(seen.getFullYear() !== now.getFullYear() ? { year: 'numeric' } : {}) });
+      when = `${date} в ${clock}`;
+    }
   }
-  return when === 'давно' ? 'Давно без активности' : `Последняя активность ${when}`;
+  if (gender === 'male' || gender === 'female') return `${gender === 'female' ? 'Была' : 'Был'} в сети ${when}`;
+  return when === 'давно' ? 'Давно без активности' : `Последняя активность: ${when}`;
 }
 
 export const GENDERS = { male: 'Мужской', female: 'Женский' };
