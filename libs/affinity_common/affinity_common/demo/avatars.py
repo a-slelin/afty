@@ -46,3 +46,31 @@ def avatar_svg(name: str, variant: int) -> str:
  opacity="0.85" text-anchor="middle">{label}</text>
 </svg>
 """
+
+
+
+def avatar_jpeg(name: str, variant: int) -> bytes:
+    """JPEG-версия демо-аватара. Без сетевых запросов и новых зависимостей."""
+    from io import BytesIO
+    from pathlib import Path
+    from zipfile import ZipFile
+
+    key = hashlib.sha256(f"{name}:{variant}".encode()).hexdigest() + ".jpg"
+    with ZipFile(Path(__file__).with_name("avatars_jpeg.zip")) as assets:
+        if key in assets.namelist():
+            return assets.read(key)
+    # Новые демо-имена, которых ещё нет в наборе, получают растровую заглушку.
+    from PIL import Image, ImageDraw, ImageOps
+
+    digest = hashlib.sha256(f"{name}:{variant}".encode()).digest()
+    start, end = _PALETTES[digest[0] % len(_PALETTES)]
+    image = ImageOps.colorize(Image.linear_gradient("L").resize((600, 800)), start, end).convert("RGB")
+    draw = ImageDraw.Draw(image, "RGBA")
+    for i in range(6):
+        cx, cy, radius = 80 + digest[2 + i] * 2, 60 + digest[8 + i] * 3, 30 + digest[14 + i] % 90
+        draw.ellipse((cx-radius, cy-radius, cx+radius, cy+radius), fill=(255, 255, 255, 30))
+    draw.ellipse((225, 180, 375, 330), fill=(255, 255, 255, 130))
+    draw.rounded_rectangle((140, 350, 460, 610), radius=120, fill=(255, 255, 255, 100))
+    buffer = BytesIO()
+    image.save(buffer, "JPEG", quality=85, optimize=True)
+    return buffer.getvalue()

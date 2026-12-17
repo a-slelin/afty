@@ -31,7 +31,7 @@ from sqlalchemy.engine import Connection, make_url
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from affinity_common.demo import PASSWORD, Dataset, build_dataset
-from affinity_common.demo.avatars import avatar_svg
+from affinity_common.demo.avatars import avatar_jpeg
 from affinity_common.presence import last_seen_key
 
 # bcrypt-хеш общего пароля демо-аккаунтов (PASSWORD). Пароль публичный, поэтому хеш можно хранить в коде —
@@ -176,8 +176,9 @@ def reseed_profile(bind: Connection, ds: Dataset, clear_only: bool) -> str:
     rows = []
     for p in ds.profiles:
         for photo in p.photos:
-            (root / photo.filename).write_text(avatar_svg(photo.name, photo.variant), encoding="utf-8")
-            rows.append({"id": photo.id, "profile_id": p.id, "url": photo.url, "position": photo.position})
+            filename = photo.filename.removesuffix(".svg") + ".jpg"
+            (root / filename).write_bytes(avatar_jpeg(photo.name, photo.variant))
+            rows.append({"id": photo.id, "profile_id": p.id, "url": f"/media/{filename}", "position": photo.position})
     for r in ds.raster_photos:
         (root / r.filename).write_bytes(photo_jpeg(r.filename, r.width, r.height))
         rows.append({"id": r.id, "profile_id": r.profile_id, "url": r.url, "position": r.position})

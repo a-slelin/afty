@@ -357,7 +357,7 @@ def build_dataset(now: datetime | None = None) -> Dataset:
     b = _Builder(now or datetime.now(UTC))
     rng = b.rng
 
-    # ===== Главные тестовые аккаунты =====
+    # Главные тестовые аккаунты
     alice = b.user("alice", created_days=60)
     b.profile(alice, "Алиса", "female", 27, "Москва",
               bio="Продакт-менеджер днём, диджей по пятницам. Варю кофе в воронке и спорю о лучшей шаурме "
@@ -375,7 +375,7 @@ def build_dataset(now: datetime | None = None) -> Dataset:
               answers=[2, 3, 4, 1, 3, 4, 0, 2, 1, 4], photos=2, prefs=(23, 35, "female", None))
     b.seen(maxim, b.ago(hours=3))
 
-    # ===== Партнёры Алисы (мэтчи с разными состояниями чата) =====
+    # Партнёры Алисы (мэтчи с разными состояниями чата)
     artem = b.user("artem")
     b.profile(artem, "Артём", "male", 29, "Москва", bio=content.BIOS[0],
               interests=["кофе", "бег", "кино", "техно"], looking_for=["relationship"],
@@ -430,7 +430,7 @@ def build_dataset(now: datetime | None = None) -> Dataset:
               prefs=(25, 35, "female", None))
     b.ds.blocks.append(Block(venedikt.id, alice.id, b.ago(days=4)))
 
-    # ===== Особые случаи =====
+    # Особые случаи
     banned = b.user("bonifaciy", active=False)  # заблокирован администратором: вход запрещён
     b.profile(banned, "Бонифаций", "male", 41, "Москва",
               bio="Заработаю тебе миллион за неделю, пиши в телеграм 💸💸💸", interests=["вино"],
@@ -464,7 +464,7 @@ def build_dataset(now: datetime | None = None) -> Dataset:
 
     special = {u.id for u in b.ds.users}
 
-    # ===== Сгенерированные пользователи =====
+    # Сгенерированные пользователи
     generated: list[User] = []
     for n in range(1, GENERATED_USERS + 1):
         # третий исход — «имя, подходящее любому полу»; сам пол для таких анкет назначается ниже
