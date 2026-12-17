@@ -6,8 +6,7 @@ CREATE SCHEMA IF NOT EXISTS matching;
 CREATE SCHEMA IF NOT EXISTS chat;
 
 
--- ===== auth =====
-
+-- auth
 CREATE TABLE auth.users (
     id             uuid         PRIMARY KEY,
     email          varchar(320) NOT NULL UNIQUE,
@@ -28,8 +27,7 @@ CREATE TABLE auth.refresh_tokens (
 );
 
 
--- ===== profile =====
-
+-- profile
 CREATE TABLE profile.profiles (
     id            uuid          PRIMARY KEY,
     user_id       uuid          NOT NULL UNIQUE,
@@ -78,8 +76,7 @@ CREATE TABLE profile.profile_interests (
 );
 
 
--- ===== matching =====
-
+-- matching
 CREATE TABLE matching.blocks (
     blocker_id  uuid        NOT NULL,
     blocked_id  uuid        NOT NULL,
@@ -93,6 +90,7 @@ CREATE TABLE matching.likes (
     to_user     uuid        NOT NULL,
     is_super    boolean     NOT NULL DEFAULT false,
     message     text,
+    seen_at     timestamptz,
     created_at  timestamptz NOT NULL DEFAULT now(),
     UNIQUE (from_user, to_user)
 );
@@ -114,8 +112,7 @@ CREATE TABLE matching.skips (
 );
 
 
--- ===== chat =====
-
+-- chat
 CREATE TABLE chat.chats (
     id               uuid        PRIMARY KEY,
     match_id         uuid        UNIQUE,
@@ -148,5 +145,14 @@ CREATE TABLE chat.cleared_chats (
     chat_id    uuid        NOT NULL REFERENCES chat.chats (id) ON DELETE CASCADE,
     user_id    uuid        NOT NULL,
     cleared_at timestamptz NOT NULL,
+    PRIMARY KEY (chat_id, user_id)
+);
+
+
+CREATE TABLE chat.read_receipts (
+    chat_id               uuid        NOT NULL REFERENCES chat.chats (id) ON DELETE CASCADE,
+    user_id               uuid        NOT NULL,
+    last_read_at          timestamptz NOT NULL,
+    last_read_message_id  uuid        NOT NULL,
     PRIMARY KEY (chat_id, user_id)
 );
