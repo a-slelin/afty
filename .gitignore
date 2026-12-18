@@ -1,0 +1,21 @@
+# IDE
+.idea/
+*.iml
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Local configuration
+.env
+.env.*
+!.env.example
+
+# Generated test files
+node_modules/
+tests/e2e/test-results/
+tests/e2e/playwright-report/
+.pytest_cache/
