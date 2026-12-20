@@ -1,0 +1,1985 @@
+{
+  "info": {
+    "name": "Affinity API",
+    "description": "Сквозные тесты бэкенда Affinity через API-шлюз: регистрация и токены, анкета и тест совместимости, лента, лайки и супер-лайки, мэтчи, чат, жалобы, блокировки, администрирование, удаление аккаунта.\n\nЗапросы выполняются по порядку (Run collection). Каждый прогон создаёт своих пользователей в отдельном «тестовом городе» и удаляет их в конце, поэтому демо-данные не мешают и не портятся.\n\nДля загрузки фото укажите рабочую папку: Settings → Working directory → tests/postman (в newman — `--working-dir tests/postman`).\n\nСокращённая учебная версия: оставлены основные позитивные сценарии и несколько проверок ошибок/доступа. Запросы сохранены в исходном порядке; часть расширенных проверок исходной коллекции исключена.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8080/api"
+    },
+    {
+      "key": "adminEmail",
+      "value": "admin@affinity.local"
+    },
+    {
+      "key": "adminPassword",
+      "value": "change-me-admin"
+    },
+    {
+      "key": "password",
+      "value": "Test-pass-123"
+    },
+    {
+      "key": "loginRateLimit",
+      "value": "5"
+    },
+    {
+      "key": "messageRateLimit",
+      "value": "30"
+    },
+    {
+      "key": "runId",
+      "value": ""
+    }
+  ],
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Уникальные данные на каждый прогон: коллекцию можно запускать повторно на одной базе",
+          "// (данные обновляются на первом запросе коллекции; отдельную папку можно перезапускать с прежними)",
+          "if (!pm.collectionVariables.get(\"runId\") || pm.info.requestName === \"Запрос без токена отклоняется шлюзом\") {",
+          "  const runId = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);",
+          "  pm.collectionVariables.set(\"runId\", runId);",
+          "  [\"A\", \"B\"].forEach((x) => pm.collectionVariables.set(\"email\" + x, `pm-${runId}-${x.toLowerCase()}@example.com`));",
+          "  pm.collectionVariables.set(\"city\", \"Тестоград-\" + runId);",
+          "}",
+          "pm.collectionVariables.set(\"rootUrl\", pm.collectionVariables.get(\"baseUrl\").replace(/\\/api\\/?$/, \"\"));"
+        ]
+      }
+    },
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Общие правила для каждого ответа (НФТ-14)",
+          "pm.test(\"Ответ получен быстрее 5 с\", () => pm.expect(pm.response.responseTime).to.be.below(5000));",
+          "const isApi = !pm.request.url.toString().includes(\"/media/\");",
+          "if (isApi && pm.response.code >= 400) {",
+          "  pm.test(\"Ошибка в едином JSON-формате {error, detail}\", () => {",
+          "    pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\");",
+          "    const body = pm.response.json();",
+          "    pm.expect(body.error).to.be.a(\"string\").and.not.empty;",
+          "    pm.expect(body.detail).to.be.a(\"string\").and.not.empty;",
+          "  });",
+          "  pm.test(\"Описание ошибки на русском\", () => pm.expect(pm.response.json().detail).to.match(/[А-Яа-яЁё]/));",
+          "}"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "0. Шлюз и общие правила",
+      "description": "НФТ-4, НФТ-14: проверка токена на шлюзе, закрытые /internal, единый формат ошибок.",
+      "item": [
+        {
+          "name": "Запрос без токена отклоняется шлюзом",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Статус 401\", () => pm.response.to.have.status(401));",
+                  "pm.test(\"Код ошибки: unauthorized\", () => pm.expect(pm.response.json().error).to.eql(\"unauthorized\"));",
+                  "pm.test(\"Описание содержит «авторизац»\", () => pm.expect(pm.response.json().detail.toLowerCase()).to.include(\"авторизац\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/profiles/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "profiles",
+                "me"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Запрос с поддельным токеном",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Статус 401\", () => pm.response.to.have.status(401));",
+                  "pm.test(\"Код ошибки: unauthorized\", () => pm.expect(pm.response.json().error).to.eql(\"unauthorized\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer not.a.real-token"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/matching/feed",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "matching",
+                "feed"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "1. Регистрация",
+      "description": "ФТ-1.1 – ФТ-1.3: email, пароль 8–64, возраст 18+, согласие.",
+      "item": [
+        {
+          "name": "Некорректный email",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Статус 422\", () => pm.response.to.have.status(422));",
+                  "pm.test(\"Код ошибки: validation_error\", () => pm.expect(pm.response.json().error).to.eql(\"validation_error\"));",
+                  "pm.test(\"Описание содержит «электронной почты»\", () => pm.expect(pm.response.json().detail.toLowerCase()).to.include(\"электронной почты\"));",
+                  "pm.test(\"Ошибка привязана к полю email\", () => pm.expect(pm.response.json().fields).to.have.property(\"email\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/register",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "register"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"not-an-email\",\n  \"password\": \"{{password}}\",\n  \"birth_date\": \"1998-04-12\",\n  \"consent\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Регистрация пользователя A",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Статус 201\", () => pm.response.to.have.status(201));",
+                  "pm.test(\"Возвращён user_id\", () => { const json = pm.response.json(); pm.expect(json.user_id).to.match(/^[0-9a-f-]{36}$/); });",
+                  "pm.collectionVariables.set(\"userA\", pm.response.json().user_id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/register",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "register"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{emailA}}\",\n  \"password\": \"{{password}}\",\n  \"birth_date\": \"1998-04-12\",\n  \"consent\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Повторная регистрация того же email (другой регистр)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set(\"emailUpper\", pm.collectionVariables.get(\"emailA\").toUpperCase());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Статус 409\", () => pm.response.to.have.status(409));",
+                  "pm.test(\"Код ошибки: conflict\", () => pm.expect(pm.response.json().error).to.eql(\"conflict\"));",
+                  "pm.test(\"Описание содержит «уже существует»\", () => pm.expect(pm.response.json().detail.toLowerCase()).to.include(\"уже существует\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/register",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "register"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{emailUpper}}\",\n  \"password\": \"{{password}}\",\n  \"birth_date\": \"1998-04-12\",\n  \"consent\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Регистрация пользователя B",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Статус 201\", () => pm.response.to.have.status(201));",
+                  "pm.test(\"Возвращён user_id\", () => { const json = pm.response.json(); pm.expect(json.user_id).to.match(/^[0-9a-f-]{36}$/); });",
+                  "pm.collectionVariables.set(\"userB\", pm.response.json().user_id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/register",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "register"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{emailB}}\",\n  \"password\": \"{{password}}\",\n  \"birth_date\": \"1998-04-12\",\n  \"consent\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Вход и токены",
+      "description": "ФТ-1.4 – ФТ-1.6, НФТ-2, НФТ-3, НФТ-5.",
+      "item": [
+        {
+          "name": "Неверный пароль",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Статус 401\", () => pm.response.to.have.status(401));",
+                  "pm.test(\"Код ошибки: unauthorized\", () => pm.expect(pm.response.json().error).to.eql(\"unauthorized\"));",
+                  "pm.test(\"Описание содержит «неверный email или пароль»\", () => pm.expect(pm.response.json().detail.toLowerCase()).to.include(\"неверный email или пароль\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "login"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{emailA}}\",\n  \"password\": \"wrong-password\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Вход пользователя A",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Статус 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Выдана пара токенов\", () => { const json = pm.response.json(); pm.expect(json.access_token).to.be.a('string'); pm.expect(json.refresh_token).to.be.a('string'); });",
+                  "pm.collectionVariables.set(\"accessA\", pm.response.json().access_token);",
+                  "pm.collectionVariables.set(\"refreshA\", pm.response.json().refresh_token);",
+                  "const payload = JSON.parse(atob(pm.response.json().access_token.split('.')[1].replace(/-/g,'+').replace(/_/g,'/')));",
+                  "pm.test(\"В JWT роль и scope\", () => { pm.expect(payload.role).to.eql(\"user\"); pm.expect(payload.scopes).to.include(\"user\"); pm.expect(payload.scopes).to.not.include(\"admin\"); });",
+                  "pm.test(\"Access-токен живёт 15 минут\", () => pm.expect(payload.exp - payload.iat).to.eql(900));",
+                  "pm.test(\"sub — id пользователя\", () => pm.expect(payload.sub).to.eql(pm.collectionVariables.get(\"userA\")));",
+                  "const refresh = JSON.parse(atob(pm.response.json().refresh_token.split('.')[1].replace(/-/g,'+').replace(/_/g,'/')));",
+                  "pm.test(\"Refresh-токен живёт 30 дней\", () => pm.expect(refresh.exp - refresh.iat).to.eql(30 * 24 * 3600));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "login"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{emailA}}\",\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Вход пользователя B",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Статус 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Выдана пара токенов\", () => { const json = pm.response.json(); pm.expect(json.access_token).to.be.a('string'); pm.expect(json.refresh_token).to.be.a('string'); });",
+                  "pm.collectionVariables.set(\"accessB\", pm.response.json().access_token);",
+                  "pm.collectionVariables.set(\"refreshB\", pm.response.json().refresh_token);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "login"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{emailB}}\",\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Данные аккаунта",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Статус 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Email, роль и время согласия\", () => { const json = pm.response.json(); pm.expect(json.email).to.eql(pm.collectionVariables.get(\"emailA\")); pm.expect(json.role).to.eql(\"user\"); pm.expect(new Date(json.consent_at).getTime()).to.be.closeTo(Date.now(), 10 * 60 * 1000); });",
+                  "pm.test(\"Хеш пароля не отдаётся\", () => { const json = pm.response.json(); pm.expect(JSON.stringify(json)).to.not.include('password'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessA}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "me"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Обновление access-токена",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Статус 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Новый access-токен\", () => { const json = pm.response.json(); pm.expect(json.access_token).to.be.a('string'); });",
+                  "pm.collectionVariables.set(\"accessA\", pm.response.json().access_token);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/refresh",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "refresh"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refresh_token\": \"{{refreshA}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Новый access-токен работает",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Статус 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessA}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "me"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Анкета, фото, предпочтения, тест",
+      "description": "ФТ-2.1 – ФТ-2.7, НФТ-6, §3.1.",
+      "item": [
+        {
+          "name": "A: создать анкету",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Статус 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Имя обрезано, интересы нормализованы\", () => { const json = pm.response.json(); pm.expect(json.display_name).to.eql(\"Анна\"); pm.expect(json.interests).to.have.members([\"кино\", \"походы\"]); });",
+                  "pm.test(\"Возраст посчитан\", () => { const json = pm.response.json(); pm.expect(json.age).to.be.within(18, 120); });",
+                  "pm.test(\"Анкета не в ленте: нет фото и теста\", () => { const json = pm.response.json(); pm.expect(json.is_visible_in_feed).to.eql(false); pm.expect(json.test_completed).to.eql(false); pm.expect(json.photos).to.eql([]); });",
+                  "pm.test(\"Предпочтения по умолчанию\", () => { const json = pm.response.json(); pm.expect(json.preferences).to.eql({ min_age: 18, max_age: 100, gender: \"any\", city: null }); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessA}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/profiles/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "profiles",
+                "me"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"display_name\": \"  Анна  \",\n  \"birth_date\": \"1998-04-12\",\n  \"gender\": \"female\",\n  \"city\": \"{{city}}\",\n  \"bio\": \"  Анна  : анкета для автотестов\",\n  \"interests\": [\n    \" Кино \",\n    \"кино\",\n    \"ПОХОДЫ\",\n    \"\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "A: своя анкета",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Статус 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Данные на месте\", () => { const json = pm.response.json(); pm.expect(json.user_id).to.eql(pm.collectionVariables.get(\"userA\")); pm.expect(json.city).to.eql(pm.collectionVariables.get(\"city\")); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessA}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/profiles/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "profiles",
+                "me"
+              ]
+            }
+          }
+        },
+        {
+          "name": "B: создать анкету",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Статус 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Анкета создана\", () => { const json = pm.response.json(); pm.expect(json.display_name).to.eql(\"Борис\"); pm.expect(json.is_visible_in_feed).to.eql(false); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessB}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/profiles/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "profiles",
+                "me"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"display_name\": \"Борис\",\n  \"birth_date\": \"1998-04-12\",\n  \"gender\": \"male\",\n  \"city\": \"{{city}}\",\n  \"bio\": \"Борис: анкета для автотестов\",\n  \"interests\": [\n    \"кино\",\n    \"походы\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Вопросы теста",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Статус 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"10 вопросов\", () => { const json = pm.response.json(); pm.expect(json).to.have.lengthOf(10); pm.expect(json.map(q => q.id)).to.eql([1,2,3,4,5,6,7,8,9,10]); });",
+                  "pm.test(\"Шкала из 5 вариантов: «Нет»=0 … «Да»=4\", () => { const json = pm.response.json(); const scale = Object.fromEntries(json[0].options.map(o => [o.label, o.value])); pm.expect(scale).to.eql({ \"Да\": 4, \"Скорее да\": 3, \"Нейтрально\": 2, \"Скорее нет\": 1, \"Нет\": 0 }); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessA}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/profiles/test/questions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "profiles",
+                "test",
+                "questions"
+              ]
+            }
+          }
+        },
+        {
+          "name": "A: пройти тест",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Статус 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Ответы сохранены\", () => { const json = pm.response.json(); pm.expect(json.answers).to.have.lengthOf(10); pm.expect(json.answers.every(a => a.answer === 4)).to.eql(true); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessA}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/profiles/me/test",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "profiles",
+                "me",
+                "test"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"answers\": [\n    {\n      \"question_id\": 1,\n      \"answer\": 4\n    },\n    {\n      \"question_id\": 2,\n      \"answer\": 4\n    },\n    {\n      \"question_id\": 3,\n      \"answer\": 4\n    },\n    {\n      \"question_id\": 4,\n      \"answer\": 4\n    },\n    {\n      \"question_id\": 5,\n      \"answer\": 4\n    },\n    {\n      \"question_id\": 6,\n      \"answer\": 4\n    },\n    {\n      \"question_id\": 7,\n      \"answer\": 4\n    },\n    {\n      \"question_id\": 8,\n      \"answer\": 4\n    },\n    {\n      \"question_id\": 9,\n      \"answer\": 4\n    },\n    {\n      \"question_id\": 10,\n      \"answer\": 4\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "B: пройти тест",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Статус 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Сохранено 10 ответов\", () => { const json = pm.response.json(); pm.expect(json.answers).to.have.lengthOf(10); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessB}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/profiles/me/test",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "profiles",
+                "me",
+                "test"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"answers\": [\n    {\n      \"question_id\": 1,\n      \"answer\": 4\n    },\n    {\n      \"question_id\": 2,\n      \"answer\": 4\n    },\n    {\n      \"question_id\": 3,\n      \"answer\": 4\n    },\n    {\n      \"question_id\": 4,\n      \"answer\": 4\n    },\n    {\n      \"question_id\": 5,\n      \"answer\": 4\n    },\n    {\n      \"question_id\": 6,\n      \"answer\": 4\n    },\n    {\n      \"question_id\": 7,\n      \"answer\": 4\n    },\n    {\n      \"question_id\": 8,\n      \"answer\": 4\n    },\n    {\n      \"question_id\": 9,\n      \"answer\": 4\n    },\n    {\n      \"question_id\": 10,\n      \"answer\": 0\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "A: загрузить фото",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Статус 201\", () => pm.response.to.have.status(201));",
+                  "pm.test(\"Создано фото\", () => pm.expect(pm.response.json().url).to.be.a(\"string\").and.not.empty);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessA}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/profiles/me/photos",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "profiles",
+                "me",
+                "photos"
+              ]
+            },
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "fixtures/photo.jpg"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "B: загрузить фото",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Статус 201\", () => pm.response.to.have.status(201));",
+                  "pm.test(\"Создано фото\", () => pm.expect(pm.response.json().url).to.be.a(\"string\").and.not.empty);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessB}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/profiles/me/photos",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "profiles",
+                "me",
+                "photos"
+              ]
+            },
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "fixtures/photo.jpg"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "A: предпочтения по полу и городу",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Статус 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Пол и город сохранены\", () => { const json = pm.response.json(); pm.expect(json.gender).to.eql(\"male\"); pm.expect(json.city).to.eql(pm.collectionVariables.get(\"city\")); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessA}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/profiles/me/preferences",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "profiles",
+                "me",
+                "preferences"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"min_age\": 18,\n  \"max_age\": 100,\n  \"gender\": \"male\",\n  \"city\": \"{{city}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Лента, лайки, супер-лайки, мэтчи, лимиты",
+      "description": "ФТ-3.1 – ФТ-3.6.",
+      "item": [
+        {
+          "name": "A: лимиты нетронуты",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Статус 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Остаток равен лимиту\", () => { const json = pm.response.json(); pm.expect(json.likes_left).to.eql(json.likes_limit); pm.expect(json.super_likes_left).to.eql(json.super_likes_limit); });",
+                  "pm.test(\"Срок скрытия пропущенных и текст заглушки\", () => { const json = pm.response.json(); pm.expect(json.skip_hide_days).to.be.above(0); pm.expect(json.super_like_default_message).to.be.a('string').and.not.empty; });",
+                  "pm.collectionVariables.set(\"likesLimit\", pm.response.json().likes_limit);",
+                  "pm.collectionVariables.set(\"superLimit\", pm.response.json().super_likes_limit);",
+                  "pm.collectionVariables.set(\"defaultSuperMessage\", pm.response.json().super_like_default_message);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessA}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/matching/limits",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "matching",
+                "limits"
+              ]
+            }
+          }
+        },
+        {
+          "name": "A: лента",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Статус 200\", () => pm.response.to.have.status(200));",
+                  "const ids = pm.response.json().map(c => c.user_id);",
+                  "pm.test(\"В ленте B (мужчина из тестового города)\", () => pm.expect(ids).to.include(pm.collectionVariables.get(\"userB\")));",
+                  "pm.test(\"Нет своей анкеты\", () => pm.expect(ids).to.not.include(pm.collectionVariables.get(\"userA\")));",
+                  "pm.test(\"Учтены фильтры: пол и город\", () => { const json = pm.response.json(); pm.expect(json.every(c => c.gender === \"male\" && c.city === pm.collectionVariables.get(\"city\"))).to.eql(true); });",
+                  "pm.test(\"Сначала самые совместимые\", () => { const json = pm.response.json(); const values = json.map(c => c.compatibility); pm.expect(values).to.eql([...values].sort((a, b) => b - a)); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessA}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/matching/feed?limit=50",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "matching",
+                "feed"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "50"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Лента: limit вне диапазона",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Статус 422\", () => pm.response.to.have.status(422));",
+                  "pm.test(\"Код ошибки: validation_error\", () => pm.expect(pm.response.json().error).to.eql(\"validation_error\"));",
+                  "pm.test(\"Описание содержит «не меньше 1»\", () => pm.expect(pm.response.json().detail.toLowerCase()).to.include(\"не меньше 1\"));",
+                  "pm.test(\"Ошибка привязана к полю limit\", () => pm.expect(pm.response.json().fields).to.have.property(\"limit\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessA}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/matching/feed?limit=0",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "matching",
+                "feed"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "0"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "B отправляет A супер-лайк без сообщения",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Статус 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Мэтча ещё нет\", () => { const json = pm.response.json(); pm.expect(json.matched).to.eql(false); pm.expect(json.match).to.eql(null); });",
+                  "pm.test(\"Подставлено сообщение-заглушка\", () => { const json = pm.response.json(); pm.expect(json.message).to.eql(pm.collectionVariables.get(\"defaultSuperMessage\")); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessB}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/matching/likes",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "matching",
+                "likes"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"to_user\": \"{{userA}}\",\n  \"is_super\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "A видит входящий супер-лайк до мэтча",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Статус 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Супер-лайк от B с сообщением\", () => { const json = pm.response.json(); const s = json.find(x => x.from_user.user_id === pm.collectionVariables.get(\"userB\")); pm.expect(s, \"супер-лайк от B\").to.exist; pm.expect(s.message).to.eql(pm.collectionVariables.get(\"defaultSuperMessage\")); pm.expect(s.from_user.compatibility).to.eql(90); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessA}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/matching/super-likes/incoming",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "matching",
+                "super-likes",
+                "incoming"
+              ]
+            }
+          }
+        },
+        {
+          "name": "A лайкает B в ответ — мэтч",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Статус 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"matched = true\", () => { const json = pm.response.json(); pm.expect(json.matched).to.eql(true); });",
+                  "pm.test(\"Совместимость зафиксирована в мэтче\", () => { const json = pm.response.json(); pm.expect(json.match.compatibility).to.eql(90); pm.expect(json.match.user.user_id).to.eql(pm.collectionVariables.get(\"userB\")); });",
+                  "pm.collectionVariables.set(\"matchId\", pm.response.json().match.id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessA}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/matching/likes",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "matching",
+                "likes"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"to_user\": \"{{userB}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "A: список мэтчей",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Статус 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Мэтч с B\", () => { const json = pm.response.json(); pm.expect(json).to.have.lengthOf(1); pm.expect(json[0].id).to.eql(pm.collectionVariables.get(\"matchId\")); pm.expect(json[0].user.display_name).to.eql(\"Борис\"); pm.expect(json[0].compatibility).to.eql(90); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessA}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/matching/matches",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "matching",
+                "matches"
+              ]
+            }
+          }
+        },
+        {
+          "name": "B: тот же мэтч",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Статус 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Мэтч с A\", () => { const json = pm.response.json(); pm.expect(json[0].id).to.eql(pm.collectionVariables.get(\"matchId\")); pm.expect(json[0].user.display_name).to.eql(\"Анна\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessB}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/matching/matches",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "matching",
+                "matches"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. Чат, «печатает…», «был в сети», жалобы",
+      "description": "ФТ-4.1 – ФТ-4.6, НФТ-5. Доставка по WebSocket проверяется e2e-тестами фронтенда.",
+      "item": [
+        {
+          "name": "Открыть чат по мэтчу",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Статус 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Создан чат, собеседник — A\", () => { const json = pm.response.json(); pm.expect(json.id).to.match(/^[0-9a-f-]{36}$/); pm.expect(json.partner.display_name).to.eql(\"Анна\"); });",
+                  "pm.collectionVariables.set(\"chatId\", pm.response.json().id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessB}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/chat/chats/by-match/{{matchId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "chat",
+                "chats",
+                "by-match",
+                "{{matchId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "A пишет первое сообщение",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Статус 201\", () => pm.response.to.have.status(201));",
+                  "pm.test(\"Текст обрезан, автор — A\", () => { const json = pm.response.json(); pm.expect(json.text).to.eql(\"Привет! Как дела?\"); pm.expect(json.sender_id).to.eql(pm.collectionVariables.get(\"userA\")); });",
+                  "pm.collectionVariables.set(\"message1At\", pm.response.json().sent_at);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessA}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/chat/chats/{{chatId}}/messages",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "chat",
+                "chats",
+                "{{chatId}}",
+                "messages"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"text\": \"  Привет! Как дела?  \"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "B отвечает",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Статус 201\", () => pm.response.to.have.status(201));",
+                  "pm.collectionVariables.set(\"message2At\", pm.response.json().sent_at);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessB}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/chat/chats/{{chatId}}/messages",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "chat",
+                "chats",
+                "{{chatId}}",
+                "messages"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"text\": \"Привет! Отлично 🙂\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "История: старые сверху",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Статус 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"2 сообщения по порядку\", () => { const json = pm.response.json(); pm.expect(json).to.have.lengthOf(2); pm.expect(json[0].text).to.eql(\"Привет! Как дела?\"); const times = json.map(m => new Date(m.sent_at).getTime()); pm.expect(times).to.eql([...times].sort((a, b) => a - b)); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessB}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/chat/chats/{{chatId}}/messages",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "chat",
+                "chats",
+                "{{chatId}}",
+                "messages"
+              ]
+            }
+          }
+        },
+        {
+          "name": "A печатает…",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Статус 204\", () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessA}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/chat/chats/{{chatId}}/typing",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "chat",
+                "chats",
+                "{{chatId}}",
+                "typing"
+              ]
+            }
+          }
+        },
+        {
+          "name": "B видит, что A печатает",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Статус 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"typing = true\", () => { const json = pm.response.json(); pm.expect(json.typing).to.eql(true); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessB}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/chat/chats/{{chatId}}/typing",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "chat",
+                "chats",
+                "{{chatId}}",
+                "typing"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "6. Блокировки",
+      "description": "ФТ-3.7: блокировка, список, разблокировка; заблокированные не видят друг друга и не могут писать.",
+      "item": [
+        {
+          "name": "A блокирует B",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Статус 204\", () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessA}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/matching/blocks",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "matching",
+                "blocks"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"user_id\": \"{{userB}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "A: список заблокированных",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Статус 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"B с карточкой\", () => { const json = pm.response.json(); pm.expect(json).to.have.lengthOf(1); pm.expect(json[0].user_id).to.eql(pm.collectionVariables.get(\"userB\")); pm.expect(json[0].user.display_name).to.eql(\"Борис\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessA}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/matching/blocks",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "matching",
+                "blocks"
+              ]
+            }
+          }
+        },
+        {
+          "name": "A разблокирует B",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Статус 204\", () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessA}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/matching/blocks/{{userB}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "matching",
+                "blocks",
+                "{{userB}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Список блокировок снова пуст",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Статус 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Пусто\", () => { const json = pm.response.json(); pm.expect(json).to.eql([]); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessA}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/matching/blocks",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "matching",
+                "blocks"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "7. Администратор",
+      "description": "ФТ-5.1 – ФТ-5.4, ФТ-1.8.",
+      "item": [
+        {
+          "name": "Жалобы закрыты для пользователя",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Статус 403\", () => pm.response.to.have.status(403));",
+                  "pm.test(\"Описание содержит «администратор»\", () => pm.expect(pm.response.json().detail.toLowerCase()).to.include(\"администратор\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessA}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/chat/admin/reports",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "chat",
+                "admin",
+                "reports"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "8. Удаление аккаунта",
+      "description": "ФТ-1.7: данные удаляются во всех сервисах. Заодно коллекция убирает за собой тестовых пользователей.",
+      "item": [
+        {
+          "name": "A удаляет аккаунт",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Статус 204\", () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessA}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "me"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Токен удалённого пользователя отозван",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Статус 401\", () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessA}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "me"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Анкета удалена",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Статус 404\", () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessB}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/profiles/{{userA}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "profiles",
+                "{{userA}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Мэтч удалён у собеседника",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Статус 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Пусто\", () => { const json = pm.response.json(); pm.expect(json).to.eql([]); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessB}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/matching/matches",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "matching",
+                "matches"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Чат удалён у собеседника",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Статус 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Пусто\", () => { const json = pm.response.json(); pm.expect(json).to.eql([]); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessB}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/chat/chats",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "chat",
+                "chats"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Уборка: удалить B",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Статус 204\", () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessB}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "me"
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
